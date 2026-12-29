@@ -9,6 +9,8 @@ export interface IFlowchartNodeData extends Record<string, unknown> {
   label: string;
   sceneName: string;
   isRoot?: boolean;
+  summary?: string;
+  description?: string;
 }
 
 export interface IFlowchartNode {
@@ -75,6 +77,31 @@ export class FlowchartManager {
     return this.data.flowcharts;
   }
 
+  /**
+   * 查询指定场景在流程图中的标题与简介元数据（精确路径优先，其次按 basename/stem 回退）。
+   */
+  public getSceneMeta(sceneName: string): { title?: string; summary?: string } | null {
+    const target = normalizeSceneName(sceneName);
+    if (!target || this.data.flowcharts.length === 0) return null;
+    const targetStem = sceneBasenameStem(target);
+
+    let fallbackNode: IFlowchartNode | null = null;
+    for (const flowchart of this.data.flowcharts) {
+      for (const node of flowchart.nodes) {
+        const nodeScene = normalizeSceneName(node.data?.sceneName);
+        if (!nodeScene) continue;
+        if (nodeScene === target) {
+          const parsed = extractFlowchartNodeMeta(node);
+          if (parsed) return parsed;
+        } else if (!fallbackNode && targetStem && sceneBasenameStem(nodeScene) === targetStem) {
+          const parsed = extractFlowchartNodeMeta(node);
+          if (parsed) fallbackNode = node;
+        }
+      }
+    }
+    return fallbackNode ? extractFlowchartNodeMeta(fallbackNode) : null;
+  }
+
   /** 个人线在玩家踏入之前属于剧透，主线之外的流程图要解锁到任意节点才对玩家可见 */
   public getVisibleFlowcharts() {
     return this.data.flowcharts.filter(
@@ -122,6 +149,47 @@ export class FlowchartManager {
     this.snapshots.clear();
     await Promise.all(keys.map((key) => localforage.removeItem(this.snapshotKeyByNodeKey(key))));
     await localforage.removeItem(this.progressKey());
+    window.dispatchEvent(new Event(FLOWCHART_UPDATED_EVENT));
+  }
+
+  public async exportProgress(): Promise<{ unlocked: string[]; snapshots: Record<string, ISaveData> }> {
+    if (!this.gameKey) {
+      return { unlocked: [], snapshots: {} };
+    }
+    const storedUnlocked = await localforage.getItem<string[]>(this.progressKey());
+    const unlockedList = Array.from(
+      new Set([...this.unlocked, ...(Array.isArray(storedUnlocked) ? storedUnlocked : [])]),
+    );
+    const snapshots: Record<string, ISaveData> = {};
+    await Promise.all(
+      unlockedList.map(async (nodeKey) => {
+        const snap = this.snapshots.get(nodeKey) ?? (await localforage.getItem<ISaveData>(this.snapshotKeyByNodeKey(nodeKey)));
+        if (snap) {
+          snapshots[nodeKey] = cloneDeep(snap);
+        }
+      }),
+    );
+    return { unlocked: unlockedList, snapshots };
+  }
+
+  public async importProgress(data?: { unlocked?: string[]; snapshots?: Record<string, ISaveData> }): Promise<void> {
+    if (!this.gameKey || !data) return;
+    const prevKeys = [...this.unlocked];
+    this.unlocked.clear();
+    this.snapshots.clear();
+    await Promise.all(prevKeys.map((key) => localforage.removeItem(this.snapshotKeyByNodeKey(key))));
+    const nextUnlocked = Array.isArray(data.unlocked) ? data.unlocked.filter((k) => typeof k === 'string') : [];
+    nextUnlocked.forEach((key) => this.unlocked.add(key));
+    const nextSnapshots = data.snapshots && typeof data.snapshots === 'object' ? data.snapshots : {};
+    await Promise.all(
+      Object.entries(nextSnapshots).map(async ([key, snap]) => {
+        if (snap && typeof snap === 'object') {
+          this.snapshots.set(key, cloneDeep(snap));
+          await localforage.setItem(this.snapshotKeyByNodeKey(key), snap);
+        }
+      }),
+    );
+    await localforage.setItem(this.progressKey(), [...this.unlocked]);
     window.dispatchEvent(new Event(FLOWCHART_UPDATED_EVENT));
   }
 
@@ -212,4 +280,24 @@ function normalizeSceneName(sceneName = '') {
     .replace(/\\/g, '/')
     .replace(/^\.?\/?game\/scene\//, '')
     .replace(/^\.?\//, '');
+}
+
+function sceneBasenameStem(normalizedName: string): string {
+  const base = normalizedName.split('/').pop() || '';
+  return base.replace(/\.txt$/i, '').toLowerCase();
+}
+
+function extractFlowchartNodeMeta(node: IFlowchartNode): { title?: string; summary?: string } | null {
+  const title = typeof node.data?.label === 'string' ? node.data.label.trim() : '';
+  const summary =
+    typeof node.data?.summary === 'string'
+      ? node.data.summary.trim()
+      : typeof node.data?.description === 'string'
+        ? node.data.description.trim()
+        : '';
+  if (!title && !summary) return null;
+  return {
+    title: title || undefined,
+    summary: summary || undefined,
+  };
 }

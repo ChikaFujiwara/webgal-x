@@ -453,6 +453,12 @@ export class WebGALPixiContainer extends PIXI.Container {
     this.baseY = y;
     this.y = old;
   }
+  public getBaseX(): number {
+    return this.baseX;
+  }
+  public getBaseY(): number {
+    return this.baseY;
+  }
 
   public getBasePosition(): { x: number; y: number } {
     return {

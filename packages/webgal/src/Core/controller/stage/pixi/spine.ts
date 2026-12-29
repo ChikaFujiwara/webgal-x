@@ -14,6 +14,12 @@ let pixiSpineLoading: Promise<typeof import('pixi-spine') | null> | null = null;
 
 // Spine 必须由用户按 https://docs.openwebgal.com/spine.html 显式启用。
 
+let customPixiSpineLoader: (() => Promise<any>) | null = null;
+
+export function setCustomPixiSpineLoader(loader: (() => Promise<any>) | null): void {
+  customPixiSpineLoader = loader;
+}
+
 /**
  * 动态加载 'pixi-spine' 模块，并缓存结果
  * @returns {Promise<typeof import('pixi-spine') | null>}
@@ -25,6 +31,22 @@ export async function loadPixiSpine(): Promise<typeof import('pixi-spine') | nul
   }
 
   if (pixiSpineLoading) {
+    return pixiSpineLoading;
+  }
+
+  if (customPixiSpineLoader) {
+    pixiSpineLoading = customPixiSpineLoader()
+      .then((module) => {
+        pixiSpineModule = module;
+        return module;
+      })
+      .catch((error) => {
+        console.error('Failed to load pixi-spine. Spine features will be disabled.', error);
+        return null;
+      })
+      .finally(() => {
+        pixiSpineLoading = null;
+      });
     return pixiSpineLoading;
   }
 

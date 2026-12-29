@@ -44,3 +44,21 @@
 .contributor{
   padding: 0 10px 0 0;
 }
+
+:global(body.wg-portrait) {
+  .backButton {
+    width: 96px;
+    height: 96px;
+    border-radius: 16px;
+  }
+
+  .title {
+    font-size: 52px;
+    margin-top: 28px;
+  }
+
+  .text {
+    font-size: 40px;
+    line-height: 1.6;
+  }
+}

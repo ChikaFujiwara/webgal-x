@@ -54,3 +54,27 @@
   background: white;
   color: #93a5cf;
 }
+
+:global(body.wg-portrait) {
+  .langWrapper {
+    padding: var(--wg-pad-top, 40px) 48px var(--wg-pad-bottom, 40px);
+    box-sizing: border-box;
+  }
+
+  .lang {
+    font-size: 64px;
+  }
+
+  .langSelect {
+    width: 100%;
+    padding: 48px 0;
+    gap: 28px;
+  }
+
+  .langSelectButton {
+    font-size: 46px;
+    padding: 26px 44px;
+    min-width: 420px;
+    border-radius: 18px;
+  }
+}

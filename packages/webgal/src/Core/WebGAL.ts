@@ -1,8 +1,8 @@
 import { WebgalCore } from '@/Core/webgalCore';
-import { Live2DCore } from '@/Core/live2DCore';
+import { createLive2DDelegate } from '@/Core/plugin/optionalServices';
 
 export const WebGAL = new WebgalCore();
-export const Live2D = new Live2DCore();
+export const Live2D = createLive2DDelegate(() => WebGAL.live2d);
 
 // 调试，不调试给去掉
 // @ts-ignore

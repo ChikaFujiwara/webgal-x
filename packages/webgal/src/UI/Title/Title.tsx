@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from '@/store/store';
 import { fullScreenOption } from '@/store/userDataInterface';
@@ -9,8 +10,11 @@ import useApplyStyle from '@/hooks/useApplyStyle';
 import { keyboard } from '@/hooks/useHotkey';
 import useConfigData from '@/hooks/useConfigData';
 import { playBgm } from '@/Core/controller/stage/playBgm';
+import { bgmController } from '@/Core/controller/stage/bgmController';
 import { continueGame, startGame } from '@/Core/controller/gamePlay/startContinueGame';
 import { showGlogalDialog } from '../GlobalDialog/GlobalDialog';
+import { WebGAL } from '@/Core/WebGAL';
+import type { TitleButtonKey } from '@/Core/plugin/optionalServices';
 import styles from './title.module.scss';
 
 /** 标题页 */
@@ -27,12 +31,26 @@ export default function Title() {
   const { playSeEnter, playSeClick } = useSoundEffect();
   const fastSaveData = userSaveData.quickSaveData;
   const enableContinue = userDataState.globalGameVar.Enable_Continue !== false;
+  const [, setGalleryVersion] = useState(0);
+
+  useEffect(() => {
+    const onUpdated = () => setGalleryVersion((v) => v + 1);
+    const evt = WebGAL.galleryManager.getEventName();
+    window.addEventListener(evt, onUpdated);
+    return () => window.removeEventListener(evt, onUpdated);
+  }, []);
+
+  const onButtonHover = (key: TitleButtonKey) => {
+    playSeEnter();
+    WebGAL.titleFxManager.playHoverVoice(key);
+  };
 
   const applyStyle = useApplyStyle('title');
   useConfigData(); // 监听基础ConfigData变化
 
   const appreciationItems = useSelector((state: RootState) => state.userData.appreciationData);
-  const hasAppreciationItems = appreciationItems.bgm.length > 0 || appreciationItems.cg.length > 0;
+  const hasAppreciationItems =
+    appreciationItems.bgm.length > 0 || appreciationItems.cg.length > 0 || WebGAL.galleryManager.hasGallery();
   const renderButtonText = (text: string) => (
     <div className={applyStyle('Title_button_text', styles.Title_button_text)}>
       {text}
@@ -49,6 +67,7 @@ export default function Title() {
         onClick={() => {
           playBgm(GUIState.titleBgm);
           dispatch(setVisibility({ component: 'isEnterGame', visibility: true }));
+          bgmController.retryPendingPlayback();
           if (fullScreen === fullScreenOption.on) {
             document.documentElement.requestFullscreen();
             if (keyboard) keyboard.lock(['Escape', 'F11']);
@@ -71,7 +90,7 @@ export default function Title() {
                 startGame();
                 playSeClick();
               }}
-              onMouseEnter={playSeEnter}
+              onMouseEnter={() => onButtonHover('start')}
             >
               {renderButtonText(t('start.title'))}
             </div>
@@ -86,7 +105,7 @@ export default function Title() {
                     continueGame();
                   }
                 }}
-                onMouseEnter={fastSaveData ? playSeEnter : undefined}
+                onMouseEnter={fastSaveData ? () => onButtonHover('continue') : undefined}
               >
                 {renderButtonText(t('continue.title'))}
               </div>
@@ -98,7 +117,7 @@ export default function Title() {
                 dispatch(setVisibility({ component: 'showMenuPanel', visibility: true }));
                 dispatch(setMenuPanelTag(MenuPanelTag.Option));
               }}
-              onMouseEnter={playSeEnter}
+              onMouseEnter={() => onButtonHover('options')}
             >
               {renderButtonText(t('options.title'))}
             </div>
@@ -109,7 +128,7 @@ export default function Title() {
                 dispatch(setVisibility({ component: 'showMenuPanel', visibility: true }));
                 dispatch(setMenuPanelTag(MenuPanelTag.Load));
               }}
-              onMouseEnter={playSeEnter}
+              onMouseEnter={() => onButtonHover('load')}
             >
               {renderButtonText(t('load.title'))}
             </div>
@@ -124,7 +143,7 @@ export default function Title() {
                     dispatch(setVisibility({ component: 'showExtra', visibility: true }));
                   }
                 }}
-                onMouseEnter={playSeEnter}
+                onMouseEnter={hasAppreciationItems ? () => onButtonHover('extra') : playSeEnter}
               >
                 {renderButtonText(t('extra.title'))}
               </div>
@@ -143,7 +162,7 @@ export default function Title() {
                   rightFunc: () => {},
                 });
               }}
-              onMouseEnter={playSeEnter}
+              onMouseEnter={() => onButtonHover('exit')}
             >
               {renderButtonText(t('exit.title'))}
             </div>

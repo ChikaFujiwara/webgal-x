@@ -26,8 +26,11 @@ const pixiRain = (
   const effectsContainer =
     containerType === 'foreground' ? pixiStage.foregroundEffectsContainer : pixiStage.backgroundEffectsContainer;
 
-  const screenWidth = SCREEN_CONSTANTS.width;
-  const screenHeight = SCREEN_CONSTANTS.height;
+  const screenWidth = pixiStage.stageWidth;
+  const screenHeight = pixiStage.stageHeight;
+  const resRatio = screenHeight / SCREEN_CONSTANTS.height;
+  const scaledSize = scale * resRatio;
+  const scaledSpeed = speed * resRatio;
 
   const container = new PIXI.Container();
 
@@ -86,7 +89,7 @@ const pixiRain = (
 
   const resetRaindrop = (raindrop: RaindropSprite, isInitialSpawn = false) => {
     const randomScaleFactor = Math.random() * 0.5 + 0.5; // 随机缩放因子
-    raindrop.scale.set(scale * randomScaleFactor);
+    raindrop.scale.set(scaledSize * randomScaleFactor);
     raindrop.anchor.set(0.5);
 
     if (isInitialSpawn) {
@@ -94,11 +97,11 @@ const pixiRain = (
       raindrop.y = Math.random() * stageHeight;
     } else {
       raindrop.x = Math.random() * stageWidth;
-      raindrop.y = -Math.random() * 50 - raindrop.height;
+      raindrop.y = -Math.random() * 50 * resRatio - raindrop.height;
     }
 
     raindrop.alpha = Math.random() * 0.5 + 0.5; // 随机透明度
-    raindrop.vy = (Math.random() * 0.4 + 0.8) * speed; // 随机垂直速度
+    raindrop.vy = (Math.random() * 0.4 + 0.8) * scaledSpeed; // 随机垂直速度
   };
 
   const createRaindropInstance = (): RaindropSprite => {

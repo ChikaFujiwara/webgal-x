@@ -2,22 +2,20 @@ import { ISentence } from '@/Core/controller/scene/sceneInterface';
 import { createNonePerform, IPerform } from '@/Core/Modules/perform/performInterface';
 import { webgalStore } from '@/store/store';
 import { logger } from '@/Core/util/logger';
-import { compile } from 'angular-expressions';
+import { evaluateExpression } from '@/Core/util/expressionEvaluator';
 import { setScriptManagedGlobalVar } from '@/store/userDataReducer';
 import { ISetGameVar } from '@/Core/Modules/stage/stageInterface';
 import { dumpToStorageFast } from '@/Core/controller/storage/storageController';
-import expression from 'angular-expressions';
 import get from 'lodash/get';
-import random from 'lodash/random';
 import { getBooleanArgByKey } from '../util/getSentenceArg';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { WebGAL } from '@/Core/WebGAL';
 
 /**
- * 变量的作用域，与查找链一一对应。
- * local 是当前调用帧的局部变量，与 callScene 传入的参数同处一个命名空间，帧结束即消失。
+ * 变量的作用域，与 5 层查找链一一对应。
+ * `const` 在构建期折叠；`local` 是当前调用帧局部变量；`temp` 跨语句可见但不进入存档/Backlog。
  */
-export type VarScope = 'local' | 'stage' | 'global';
+export type VarScope = 'local' | 'temp' | 'stage' | 'global';
 
 interface ISetGameVarFromExpressionPayload {
   key: string;
@@ -34,16 +32,19 @@ export const setGameVar = (payload: ISetGameVar, scope: VarScope = 'stage') => {
     webgalStore.dispatch(setScriptManagedGlobalVar(payload));
   } else if (scope === 'local') {
     WebGAL.sceneManager.sceneData.currentLocals[payload.key] = payload.value;
+  } else if (scope === 'temp') {
+    WebGAL.vm.setTempVar(payload.key, payload.value);
   } else {
     stageStateManager.setStageVar(payload);
   }
 };
 
 /**
- * 从参数解析写入作用域。-global 与 -local 互斥，都写时以 -global 为准。
+ * 从参数解析写入作用域。优先级：-global > -temp > -local > stage。
  */
 const resolveVarScope = (sentence: ISentence): VarScope => {
   const isGlobal = getBooleanArgByKey(sentence, 'global') ?? false;
+  const isTemp = getBooleanArgByKey(sentence, 'temp') ?? false;
   const isLocal = getBooleanArgByKey(sentence, 'local') ?? false;
   if (isGlobal) {
     if (isLocal) {
@@ -51,6 +52,7 @@ const resolveVarScope = (sentence: ISentence): VarScope => {
     }
     return 'global';
   }
+  if (isTemp) return 'temp';
   return isLocal ? 'local' : 'stage';
 };
 
@@ -95,9 +97,10 @@ export const setGameVarFromExpression = ({
  */
 export const setVar = (sentence: ISentence): IPerform => {
   const scope = resolveVarScope(sentence);
-  if (sentence.content.match(/\s*=\s*/)) {
-    const key = sentence.content.split(/\s*=\s*/)[0];
-    const valExp = sentence.content.split(/\s*=\s*/)[1];
+  const eqIdx = sentence.content.indexOf('=');
+  if (eqIdx > 0) {
+    const key = sentence.content.slice(0, eqIdx).trim();
+    const valExp = sentence.content.slice(eqIdx + 1).trim();
     setGameVarFromExpression({ key, value: valExp, scope });
   }
   return createNonePerform();
@@ -107,57 +110,39 @@ type BaseVal = string | number | boolean | undefined;
 
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
 
-export function resolveSetVarValue(valExp: string): string | boolean | number {
-  if (/^\s*[a-zA-Z_$][\w$]*\s*\(.*\)\s*$/.test(valExp)) {
-    return EvaluateExpression(valExp);
-  } else if (valExp.match(/[+\-*\/()]/)) {
-    const valExpArr = valExp.split(/([+\-*\/()])/g);
-    const valExp2 = valExpArr
-      .map((e) => {
-        if (!e.trim().match(/^[a-zA-Z_$][a-zA-Z0-9_.]*$/)) {
-          return e;
-        }
-        const _r = getValueFromStateElseKey(e.trim(), true);
-        return typeof _r === 'string' ? `'${_r}'` : _r;
-      })
-      .reduce((pre, curr) => pre + curr, '');
-    let result = '';
-    try {
-      const exp = compile(valExp2);
-      result = exp();
-    } catch (e) {
-      logger.error('expression compile error', e);
-    }
-    return result;
-  } else if (valExp.match(/true|false/)) {
-    if (valExp.match(/true/)) {
-      return true;
-    }
-    if (valExp.match(/false/)) {
-      return false;
-    }
-  } else if (valExp.length === 0) {
+export function resolveSetVarValue(valExp: string): any {
+  const trimmed = valExp.trim();
+  if (trimmed.length === 0) {
     return '';
-  } else {
-    if (!isNaN(Number(valExp))) {
-      return Number(valExp);
-    } else {
-      return getValueFromStateElseKey(valExp, true) ?? '';
-    }
   }
-  return '';
-}
-
-/**
- * 执行函数
- */
-function EvaluateExpression(val: string) {
-  const instance = expression.compile(val);
-  return instance({
-    random: (...args: any[]) => {
-      return args.length ? random(...args) : Math.random();
-    },
-  });
+  if (/^(true|false)$/.test(trimmed)) {
+    return trimmed === 'true';
+  }
+  if (!isNaN(Number(trimmed))) {
+    return Number(trimmed);
+  }
+  // Single bare identifier (keeps `setVar:name=Alice;` working)
+  if (/^[a-zA-Z_$][a-zA-Z0-9_$.]*$/.test(trimmed)) {
+    const val = getValueFromState(trimmed);
+    return val !== undefined ? val : trimmed;
+  }
+  // Bare string without quotes or expression operators (e.g. bg01.webp or 中文文本)
+  if (
+    !trimmed.startsWith("'") &&
+    !trimmed.startsWith('"') &&
+    !trimmed.startsWith('[') &&
+    !/[+\-*\/%?:<>=!&|()]/.test(trimmed)
+  ) {
+    const val = getValueFromState(trimmed);
+    return val !== undefined ? val : trimmed;
+  }
+  try {
+    const result = evaluateExpression(trimmed, getValueFromState, { missingIdentifierAsString: true });
+    return result === undefined ? '' : result;
+  } catch (e) {
+    logger.warn('expression evaluate fallback to literal', { valExp: trimmed, error: e });
+    return trimmed;
+  }
 }
 
 /**
@@ -169,10 +154,12 @@ export function getValueFromState(key: string) {
   const stage = stageStateManager.getCalculationStageState();
   const userData = webgalStore.getState().userData;
   const _Merge = { stage, userData }; // 不要直接合并到一起，防止可能的键冲突
-  // 查找链：当前帧局部变量 -> 舞台变量 -> 全局变量
-  // 变量名由脚本作者决定，不能用实例上的 hasOwnProperty，否则 hasOwnProperty 这种名字会把方法本身覆盖掉
+  // 5 层查找链：local -> temp -> stage -> global -> pluginSlice（const 已编译期折叠）
+  const tempVars = WebGAL.vm.tempVars;
   if (hasOwn(locals, key)) {
     ret = locals[key];
+  } else if (hasOwn(tempVars, key)) {
+    ret = tempVars[key];
   } else if (hasOwn(stage.GameVar, key)) {
     ret = stage.GameVar[key];
   } else if (hasOwn(userData.globalGameVar, key)) {
@@ -180,6 +167,19 @@ export function getValueFromState(key: string) {
   } else if (key.startsWith('$')) {
     const propertyKey = key.replace('$', '');
     ret = get(_Merge, propertyKey, undefined) as BaseVal;
+  } else {
+    const dotIdx = key.indexOf('.');
+    if (dotIdx > 0) {
+      const slice = WebGAL.pluginHost.getSliceState(key.slice(0, dotIdx));
+      if (slice !== undefined) {
+        ret = get(slice as object, key.slice(dotIdx + 1), undefined);
+      }
+    } else {
+      const slice = WebGAL.pluginHost.getSliceState(key);
+      if (slice !== undefined) {
+        ret = slice;
+      }
+    }
   }
   return ret;
 }

@@ -8,6 +8,7 @@ import { backToTitle } from '@/Core/controller/gamePlay/backToTitle';
 import useTrans from '@/hooks/useTrans';
 import useSoundEffect from '@/hooks/useSoundEffect';
 import { showGlogalDialog } from '@/UI/GlobalDialog/GlobalDialog';
+import { WebGAL } from '@/Core/WebGAL';
 
 /**
  * Menu页的底栏
@@ -19,7 +20,9 @@ export const MenuPanel = () => {
 
   const { playSeClick, playSeDialogOpen, playSePageChange } = useSoundEffect();
   const GUIState = useSelector((state: RootState) => state.GUI);
-  const enableFlowchart = useSelector((state: RootState) => state.userData.globalGameVar.Enable_flowchart === true);
+  const enableFlowchart =
+    useSelector((state: RootState) => state.userData.globalGameVar.Enable_flowchart === true) &&
+    WebGAL.pluginHost.hasUISlot('menu-flowchart');
   const dispatch = useDispatch();
   // 设置Menu按钮的高亮
   const SaveTagOn = GUIState.currentMenuTag === MenuPanelTag.Save ? ` ${styles.MenuPanel_button_hl}` : ``;

@@ -1,12 +1,20 @@
 import { webgalStore } from '@/store/store';
 import { setGlobalVar, setUserData } from '@/store/userDataReducer';
 import { setEnableAppreciationMode } from '@/store/GUIReducer';
-import { Live2D, WebGAL } from '@/Core/WebGAL';
-import { WebgalParser } from '@/Core/parser/sceneParser';
+import { WebGAL } from '@/Core/WebGAL';
+import { getCompiledManifest } from '@/Core/controller/scene/sceneLoader';
+import { parseConfigLightweight, sceneParser } from '@/Core/parser/sceneParser';
 import { getStorageAsync, setStorage } from '@/Core/controller/storage/storageController';
 import { initKey } from '@/Core/controller/storage/fastSaveLoad';
 import { getFastSaveFromStorage, getSavesFromStorage } from '@/Core/controller/storage/savesController';
 import { logger } from '@/Core/util/logger';
+import {
+  DEFAULT_STAGE_LAYOUT_CONFIG,
+  parsePillarboxMode,
+  parsePortraitLayoutMode,
+  parseStageResolution,
+  setStageLayoutConfig,
+} from '@/Core/util/stageLayout';
 import axios from 'axios';
 import { IGameVar } from '@/Core/Modules/stage/stageInterface';
 
@@ -14,12 +22,18 @@ import { IGameVar } from '@/Core/Modules/stage/stageInterface';
  * 获取游戏信息
  * @param url 游戏信息路径
  */
-export const infoFetcher = (url: string): Promise<IGameVar> => {
+export const infoFetcher = async (url: string): Promise<IGameVar> => {
   const dispatch = webgalStore.dispatch;
-  return axios.get(url).then(async (r) => {
-    let gameConfigRaw: string = r.data;
-    let gameConfig = WebgalParser.parseConfig(gameConfigRaw);
-    logger.info('获取到游戏信息', gameConfig);
+  const manifestConfig = getCompiledManifest().gameConfig;
+  let gameConfig: Array<{ command: string; args: readonly string[]; options: ReadonlyArray<{ key: string; value: string | number | boolean }> }>;
+  if (manifestConfig && manifestConfig.items.length > 0) {
+    gameConfig = manifestConfig.items.slice();
+  } else {
+    const r = await axios.get(url);
+    gameConfig = parseConfigLightweight(String(r.data ?? ''));
+  }
+  logger.info('获取到游戏信息', gameConfig);
+  {
     // 先把 key 找到并设置了
     const keyItem = gameConfig.find((e) => e.command === 'Game_key');
     WebGAL.gameKey = (keyItem?.args?.[0] as string) ?? '';
@@ -60,30 +74,47 @@ export const infoFetcher = (url: string): Promise<IGameVar> => {
           if (command === 'Enable_Appreciation') {
             dispatch(setEnableAppreciationMode(res));
           }
-          if (command === 'Legacy_Expression_Blend_Mode') {
-            Live2D.legacyExpressionBlendMode = res === true;
-          }
-          if (command === 'Steam_AppID') {
-            const appId = String(res);
-            WebGAL.steam.initialize(appId);
-          }
-          if (command === 'Cubism_Memory_Reserved_Size_MB') {
-            if (typeof res === 'number') {
-              Live2D.CubismMemoryReservedSize = res;
-            }
-          }
         }
       }
     });
 
     WebGAL.gameConfig = gameConfigInit;
     dispatch(setUserData({ key: 'gameConfigInit', value: gameConfigInit }));
+
+    const parsedResolution = parseStageResolution(gameConfigInit.Stage_resolution);
+    const stageCfg = setStageLayoutConfig({
+      stageWidth: parsedResolution?.width ?? DEFAULT_STAGE_LAYOUT_CONFIG.stageWidth,
+      stageHeight: parsedResolution?.height ?? DEFAULT_STAGE_LAYOUT_CONFIG.stageHeight,
+      pillarbox: parsePillarboxMode(gameConfigInit.Stage_pillarbox),
+      portraitLayout: parsePortraitLayoutMode(gameConfigInit.Portrait_layout),
+    });
+    WebGAL.gameplay.pixiStage?.configureStage({
+      width: stageCfg.stageWidth,
+      height: stageCfg.stageHeight,
+      pillarbox: stageCfg.pillarbox,
+    });
+
     WebGAL.events.gameInfoLoaded.emit(gameConfigInit);
-    await WebGAL.flowchartManager.init(WebGAL.gameKey, gameConfigInit.Enable_flowchart === true);
-    // @ts-expect-error renderPromiseResolve is a global variable
-    window.renderPromiseResolve();
+    const macroFilesRaw = gameConfigInit.Macro_files;
+    const extraMacroFiles =
+      typeof macroFilesRaw === 'string'
+        ? macroFilesRaw.split('|').map((s) => s.trim()).filter(Boolean)
+        : [];
+    const macroInitTasks: Promise<unknown>[] = [
+      WebGAL.pluginHost.emitGameInfoLoaded(gameConfigInit),
+      WebGAL.sceneMetaManager.init(),
+    ];
+    // Only fetch raw macros.txt at runtime if the optional runtime-parser plugin is installed
+    if (WebGAL.pluginHost.getRuntimeParser()) {
+      macroInitTasks.push(WebGAL.macroManager.loadGlobalMacroFiles(sceneParser, extraMacroFiles));
+    }
+    try {
+      await Promise.all(macroInitTasks);
+    } finally {
+      (window as unknown as { renderPromiseResolve?: () => void }).renderPromiseResolve?.();
+    }
     setStorage();
 
     return gameConfigInit;
-  });
+  }
 };

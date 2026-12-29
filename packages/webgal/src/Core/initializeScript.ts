@@ -4,8 +4,8 @@
 import { logger } from './util/logger';
 import { infoFetcher } from './util/coreInitialFunction/infoFetcher';
 import { assetSetter, fileType } from './util/gameAssetsAccess/assetSetter';
-import { sceneFetcher } from './controller/scene/sceneFetcher';
-import { sceneParser } from './parser/sceneParser';
+import { getCompiledManifest, loadCompiledScene } from './controller/scene/sceneLoader';
+import { bootstrapWebGALVM, getActiveGameConfig } from './vm/vmBootstrap';
 import { bindExtraFunc } from '@/Core/util/coreInitialFunction/bindExtraFunc';
 import { startPreviewSyncRuntime } from '@/Core/util/syncWithEditor/previewSyncRuntime';
 import PixiStage from '@/Core/controller/stage/pixi/PixiController';
@@ -17,7 +17,31 @@ import { loadTemplate } from '@/Core/util/coreInitialFunction/templateLoader';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { autoFastSaveGame } from './controller/storage/fastSaveLoad';
 
-export const isIOS = window.__WEBGAL_DEVICE_INFO__?.isIOS ?? false; // 判断是否是 iOS 终端
+function detectIsMobile(): boolean {
+  if (typeof window !== 'undefined' && typeof window.__WEBGAL_DEVICE_INFO__?.isMobile === 'boolean') {
+    return window.__WEBGAL_DEVICE_INFO__.isMobile;
+  }
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const navWithUAData = navigator as Navigator & {
+    userAgentData?: { platform?: string; mobile?: boolean };
+  };
+  const userAgent = navigator.userAgent || '';
+  const platform = navWithUAData.userAgentData?.platform || navigator.platform || '';
+  const maxTouchPoints = navigator.maxTouchPoints || 0;
+  const isIOSPhone = /iPhone|iPod/i.test(userAgent);
+  const isIPad = /iPad/i.test(userAgent) || (/Mac/i.test(platform) && maxTouchPoints > 1);
+  return (
+    isIOSPhone ||
+    isIPad ||
+    /Android|Mobile|Tablet|HarmonyOS|OpenHarmony|Windows Phone|BlackBerry|webOS|Silk/i.test(userAgent) ||
+    Boolean(navWithUAData.userAgentData?.mobile)
+  );
+}
+
+export const isIOS = typeof window !== 'undefined' ? (window.__WEBGAL_DEVICE_INFO__?.isIOS ?? false) : false; // 判断是否是 iOS 终端
+export const isMobile = detectIsMobile(); // 判断是否是移动端终端
 
 /**
  * 引擎初始化函数
@@ -28,31 +52,31 @@ export const initializeScript = (): void => {
   logger.info('Github: https://github.com/OpenWebGAL/WebGAL ');
   logger.info('Made with ❤ by OpenWebGAL');
   loadTemplate();
-  // 激活强制缩放
-  // 在调整窗口大小时重新计算宽高，设计稿按照 1600*900。
-  if (isIOS && window.innerWidth <= window.innerHeight) {
-    /**
-     * iOS
-     */
-    alert(
-      `iOS 用户请横屏后刷新页面，以获得最佳体验
-| Please rotate to landscape and refresh the page on iOS for the best experience
-| iOS ユーザーは横画面にしてからページを再読み込みしてください`,
-    );
-  }
+
+  // 装配微内核 VM 与静态插件层
+  bootstrapWebGALVM();
 
   // 获得 userAnimation
   loadStyle('./game/userStyleSheet.css');
   // 获得 user Animation
   getUserAnimation();
-  // 获取start场景
-  const sceneUrl: string = assetSetter('start.txt', fileType.scene);
-  // 场景写入到运行时
-  const initialSceneReady = sceneFetcher(sceneUrl).then((rawScene) => {
-    WebGAL.sceneManager.sceneData.currentScene = sceneParser(rawScene, 'start.txt', sceneUrl);
-    WebGAL.sceneManager.settledScenes.add(sceneUrl); // 放入已加载场景列表，避免递归加载相同场景
-    WebGAL.flowchartManager.waitForCurrentSceneDialog();
-  });
+  // 获取 start 场景（AOT 静态分包懒加载，零 runtime parser）
+  const entryScene = getCompiledManifest().entryScene || getActiveGameConfig().entryScene || 'start';
+  const sceneUrl: string = assetSetter(entryScene.endsWith('.txt') ? entryScene : `${entryScene}.txt`, fileType.scene);
+  void WebGAL.vm
+    .transitionToWaitingIO(async (isLatest) => {
+      const { compiled, scene } = await loadCompiledScene(sceneUrl, entryScene);
+      if (!isLatest()) return;
+      WebGAL.sceneManager.sceneData.currentScene = scene;
+      if (compiled) {
+        WebGAL.vm.loadScene(compiled, 0);
+      }
+      WebGAL.sceneManager.settledScenes.add(scene.sceneUrl);
+      WebGAL.flowchartManager.waitForCurrentSceneDialog();
+    })
+    .catch((err) => {
+      logger.error('初始场景加载失败', err);
+    });
   // 获取游戏信息
   infoFetcher('./game/config.txt');
   /**

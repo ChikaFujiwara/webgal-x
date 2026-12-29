@@ -4,5 +4,6 @@ import { WebGAL } from '@/Core/WebGAL';
 
 export const stopAllPerform = () => {
   logger.warn('清除所有演出');
+  WebGAL.gameplay.pixiStage?.clearStageTransitionSnapshot();
   WebGAL.gameplay.performController.removeAllPerform();
 };

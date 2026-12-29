@@ -48,7 +48,14 @@ export function changeFigureDiff(sentence: ISentence): IPerform {
   if (freeFigure) stageStateManager.setFreeFigureByKey({ ...freeFigure, name: target });
   else stageStateManager.setStage(figureStateKeyByPosition[position], target);
   // 标记只决定上屏时采用混合还是淡出淡入，不进入存档。
-  WebGAL.figureDiffManager.mark(key, { sourceUrl: source, targetUrl: target });
+  WebGAL.figureDiffManager.mark(key, {
+    sourceUrl: source,
+    targetUrl: target,
+    mode: 'diff',
+    duration: DEFAULT_FIG_IN_DURATION,
+    ease: '',
+    preserveOrder: true,
+  });
 
   return createDiffPerform(key);
 }

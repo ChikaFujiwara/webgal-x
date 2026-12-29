@@ -1,4 +1,4 @@
-import { ISceneData } from '@/Core/controller/scene/sceneInterface';
+import { IScene, ISceneData } from '@/Core/controller/scene/sceneInterface';
 import { IGameVar } from '@/Core/Modules/stage/stageInterface';
 import cloneDeep from 'lodash/cloneDeep';
 
@@ -7,12 +7,21 @@ import cloneDeep from 'lodash/cloneDeep';
  */
 export const MAX_SCENE_STACK_DEPTH = 64;
 
+export interface IReturnDialogSnapshot {
+  showText: string;
+  showName: string;
+  currentDialogSegments: string[];
+  showTextSize: number;
+  isRead: boolean;
+}
+
 export interface ISceneEntry {
   sceneName: string; // 场景名称
   sceneUrl: string; // 场景url
   continueLine: number; // 继续原场景的行号
   locals?: IGameVar; // 该帧的局部变量
   writeReturnTo?: string; // 返回值写回该帧的哪个变量
+  returnDialog?: IReturnDialogSnapshot; // 行内超链接跳转前的原句快照
 }
 
 /**
@@ -38,6 +47,38 @@ export class SceneManager {
   public sceneData: ISceneData = cloneDeep(initSceneData);
   public lockSceneWrite = false;
   public sceneWritePromise: Promise<void> | null = null;
+  public pendingInlineLinkReturn: IReturnDialogSnapshot | null = null;
+  public activeReturnDialog: IReturnDialogSnapshot | null = null;
+  private sceneCache: Map<string, IScene> = new Map();
+
+  public cacheScene(scene: IScene) {
+    if (!scene.sceneUrl || scene.sceneUrl.startsWith('macro://')) {
+      return;
+    }
+    this.sceneCache.set(scene.sceneUrl, scene);
+  }
+
+  public getCachedScene(sceneUrl: string): IScene | undefined {
+    return this.sceneCache.get(sceneUrl);
+  }
+
+  public setPendingInlineLinkReturn(dialog: IReturnDialogSnapshot | null) {
+    this.pendingInlineLinkReturn = dialog ? cloneDeep(dialog) : null;
+  }
+
+  public clearPendingInlineLinkReturn() {
+    this.pendingInlineLinkReturn = null;
+  }
+
+  public setActiveReturnDialog(dialog: IReturnDialogSnapshot | null) {
+    this.activeReturnDialog = dialog ? cloneDeep(dialog) : null;
+  }
+
+  public consumeActiveReturnDialog(): IReturnDialogSnapshot | null {
+    const dialog = this.activeReturnDialog;
+    this.activeReturnDialog = null;
+    return dialog;
+  }
 
   public resetScene() {
     this.sceneData.currentSentenceId = 0;
@@ -45,8 +86,11 @@ export class SceneManager {
     this.sceneData.currentScene = cloneDeep(initSceneData.currentScene);
     this.sceneData.currentLocals = {};
     this.sceneWritePromise = null;
+    this.pendingInlineLinkReturn = null;
+    this.activeReturnDialog = null;
     this.settledScenes.clear();
     this.settledAssets.clear();
+    this.sceneCache.clear();
   }
 
   /**
@@ -56,12 +100,15 @@ export class SceneManager {
    * @param writeReturnTo 返回值写回当前帧的哪个变量
    */
   public pushFrame(locals: IGameVar, writeReturnTo?: string) {
+    const returnDialog = this.pendingInlineLinkReturn;
+    this.pendingInlineLinkReturn = null;
     this.sceneData.sceneStack.push({
       sceneName: this.sceneData.currentScene.sceneName,
       sceneUrl: this.sceneData.currentScene.sceneUrl,
       continueLine: this.sceneData.currentSentenceId,
       locals: this.sceneData.currentLocals,
       writeReturnTo,
+      ...(returnDialog ? { returnDialog } : {}),
     });
     this.sceneData.currentLocals = locals;
   }

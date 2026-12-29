@@ -20,8 +20,22 @@ import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
  * @returns true 表示可以继续调用 forward/commitForward，也就是推进到下一条语句。
  */
 export const preForward = (continueAfterSettling = false) => {
-  if (WebGAL.sceneManager.lockSceneWrite) {
+  if (WebGAL.vm.state === 'WAITING_IO' || WebGAL.sceneManager.lockSceneWrite) {
     logger.warn('next 被场景切换阻塞！');
+    return false;
+  }
+
+  if (WebGAL.vm.state === 'SUSPENDED_INPUT') {
+    logger.warn('next 被交互覆层插件挂起阻塞！');
+    return false;
+  }
+
+  if (WebGAL.vm.state === 'SUSPENDED_PERFORM') {
+    if (!continueAfterSettling && WebGAL.vm.canSkipSuspendedPerform()) {
+      WebGAL.vm.skipSuspendedPerform();
+      return true;
+    }
+    logger.warn('next 被命名演出同步栅栏阻塞！');
     return false;
   }
 
@@ -62,8 +76,13 @@ export interface ForwardOptions {
 }
 
 export const forward = (options: ForwardOptions = {}) => {
-  if (WebGAL.sceneManager.lockSceneWrite) {
+  if (WebGAL.vm.state === 'WAITING_IO' || WebGAL.sceneManager.lockSceneWrite) {
     logger.warn('forward 被场景切换阻塞！');
+    return false;
+  }
+
+  if (WebGAL.vm.state === 'SUSPENDED_INPUT' || WebGAL.vm.state === 'SUSPENDED_PERFORM') {
+    logger.warn('forward 被 VM 挂起状态阻塞！', WebGAL.vm.state);
     return false;
   }
 

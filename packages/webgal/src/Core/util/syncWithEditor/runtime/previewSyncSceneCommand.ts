@@ -2,10 +2,9 @@ import { webgalStore } from '@/store/store';
 import { setVisibility } from '@/store/GUIReducer';
 import { WebGAL } from '@/Core/WebGAL';
 import { resetStage } from '@/Core/controller/stage/resetStage';
-import { sceneFetcher } from '@/Core/controller/scene/sceneFetcher';
+import { loadCompiledScene } from '@/Core/controller/scene/sceneLoader';
 import { commitForward, forward } from '@/Core/controller/gamePlay/nextSentence';
 import { stopFast } from '@/Core/controller/gamePlay/fastSkip';
-import { sceneParser } from '@/Core/parser/sceneParser';
 import { logger } from '@/Core/util/logger';
 import { assetSetter, fileType } from '@/Core/util/gameAssetsAccess/assetSetter';
 import type { FastPreviewTimeoutPayload, SyncScenePayload, SyncSceneSettleMode } from '@/types/editorPreviewProtocol';
@@ -67,15 +66,18 @@ export function executePreviewSyncSceneCommand(
 
   const sceneUrl = assetSetter(sceneName, fileType.scene);
 
-  sceneFetcher(sceneUrl)
-    .then((rawScene) => {
+  loadCompiledScene(sceneUrl, sceneName)
+    .then(({ compiled, scene }) => {
       if (!isLatest()) {
         return;
       }
 
       resetStage(true, true, { commitStageState: false });
       applyPreviewDebugVariables(debugVariables);
-      WebGAL.sceneManager.sceneData.currentScene = sceneParser(rawScene, sceneName, sceneUrl);
+      WebGAL.sceneManager.sceneData.currentScene = scene;
+      if (compiled) {
+        WebGAL.vm.loadScene(compiled, 0);
+      }
       const currentSceneName = WebGAL.sceneManager.sceneData.currentScene.sceneName;
       void runFastPreview(sentenceId, currentSceneName, callbacks.onFastPreviewTimeout, settleMode, {
         onBeforeTargetScriptExecute: callbacks.onBeforeTargetScriptExecute,

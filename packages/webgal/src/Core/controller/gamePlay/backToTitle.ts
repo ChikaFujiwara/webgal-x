@@ -6,9 +6,17 @@ import { stopFast } from '@/Core/controller/gamePlay/fastSkip';
 import { setEbg } from '@/Core/gameScripts/changeBg/setEbg';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { fastSaveGame } from '../storage/fastSaveLoad';
+import { WebGAL } from '@/Core/WebGAL';
 
 export const backToTitle = () => {
-  if (webgalStore.getState().GUI.showTitle) return;
+  const guiState = webgalStore.getState().GUI;
+  if (guiState.isInReplayMode) {
+    WebGAL.galleryManager.exitSceneReplay();
+    return;
+  }
+  if (guiState.showTitle) return;
+  WebGAL.sceneManager.clearPendingInlineLinkReturn();
+  WebGAL.sceneManager.setActiveReturnDialog(null);
   fastSaveGame();
   const dispatch = webgalStore.dispatch;
   stopAllPerform();

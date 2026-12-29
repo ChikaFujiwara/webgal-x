@@ -1,6 +1,8 @@
 import { logger } from '../../util/logger';
 import { sceneFetcher } from '../scene/sceneFetcher';
+import { loadCompiledScene, resolveScenePcForRestore } from '../scene/sceneLoader';
 import { sceneParser } from '../../parser/sceneParser';
+import { isMacroSceneUrl } from '@/Core/Modules/macro';
 import { IStageState } from '@/Core/Modules/stage/stageInterface';
 import { webgalStore } from '@/store/store';
 import { setVisibility } from '@/store/GUIReducer';
@@ -86,52 +88,70 @@ export const restorePerform = (skipAnimation = false) => {
  * @param refetchScene
  */
 export const jumpFromBacklog = (index: number, refetchScene = true) => {
+  WebGAL.sceneManager.clearPendingInlineLinkReturn();
+  WebGAL.sceneManager.setActiveReturnDialog(null);
   const dispatch = webgalStore.dispatch;
-  // 获得存档文件
   const backlogFile = WebGAL.backlogManager.getBacklog()[index];
   logger.debug('读取的backlog数据', backlogFile);
-  // 重新获取并同步场景状态
-  if (refetchScene)
-    sceneFetcher(backlogFile.saveScene.sceneUrl).then((rawScene) => {
-      WebGAL.sceneManager.sceneData.currentScene = sceneParser(
-        rawScene,
-        backlogFile.saveScene.sceneName,
-        backlogFile.saveScene.sceneUrl,
-      );
-      WebGAL.sceneManager.settledScenes.add(WebGAL.sceneManager.sceneData.currentScene.sceneUrl); // 放入已加载场景列表，避免递归加载相同场景
-    });
-  WebGAL.sceneManager.sceneData.currentSentenceId = backlogFile.saveScene.currentSentenceId;
-  WebGAL.sceneManager.sceneData.sceneStack = cloneDeep(backlogFile.saveScene.sceneStack);
-  WebGAL.sceneManager.sceneData.currentLocals = cloneDeep(backlogFile.saveScene.currentLocals ?? {}); // 旧存档没有此字段
 
-  // 强制停止所有演出
-  stopAllPerform();
+  const applyBacklogRestore = (loadedCompiled: any | null) => {
+    const restoredPc = resolveScenePcForRestore(
+      loadedCompiled,
+      backlogFile.saveScene.anchor,
+      backlogFile.saveScene.currentSentenceId,
+    );
+    WebGAL.sceneManager.sceneData.currentSentenceId = restoredPc;
+    WebGAL.sceneManager.sceneData.sceneStack = cloneDeep(backlogFile.saveScene.sceneStack);
+    WebGAL.sceneManager.sceneData.currentLocals = cloneDeep(backlogFile.saveScene.currentLocals ?? {});
+    WebGAL.vm.clearTempVars();
+    WebGAL.pluginHost.deserializeSlices(backlogFile.pluginStates);
+    if (loadedCompiled) {
+      WebGAL.vm.loadScene(loadedCompiled, restoredPc);
+    }
 
-  // 弹出backlog项目到指定状态
-  for (let i = WebGAL.backlogManager.getBacklog().length - 1; i > index; i--) {
-    WebGAL.backlogManager.getBacklog().pop();
+    stopAllPerform();
+
+    for (let i = WebGAL.backlogManager.getBacklog().length - 1; i > index; i--) {
+      WebGAL.backlogManager.getBacklog().pop();
+    }
+
+    WebGAL.backlogManager.isSaveBacklogNext = true;
+
+    const newStageState: IStageState = cloneDeep(backlogFile.currentStageState);
+    newStageState.isRead = true;
+    stageStateManager.replaceCalculationStageState(newStageState);
+
+    restorePerform();
+
+    dispatch(setVisibility({ component: 'showBacklog', visibility: false }));
+    dispatch(setVisibility({ component: 'showTextBox', visibility: true }));
+    WebGAL.gameplay.pixiStage?.requestRender();
+  };
+
+  if (!refetchScene) {
+    applyBacklogRestore(WebGAL.vm.currentScene);
+    return;
   }
 
-  // 要记录本句 Backlog
-  WebGAL.backlogManager.isSaveBacklogNext = true;
-
-  // 恢复舞台状态
-  const newStageState: IStageState = cloneDeep(backlogFile.currentStageState);
-
-  // 确保原先未读的文本在使用 backlog 时能正确显示为已读文本
-  newStageState.isRead = true;
-
-  stageStateManager.replaceCalculationStageState(newStageState);
-
-  // 恢复演出
-  restorePerform();
-
-  // 关闭backlog界面
-  dispatch(setVisibility({ component: 'showBacklog', visibility: false }));
-
-  // 重新显示 TextBox
-  dispatch(setVisibility({ component: 'showTextBox', visibility: true }));
-
-  // 重新渲染
-  WebGAL.gameplay.pixiStage?.requestRender();
+  void WebGAL.vm.transitionToWaitingIO(async (isLatest) => {
+    let loadedCompiled = null;
+    if (isMacroSceneUrl(backlogFile.saveScene.sceneUrl)) {
+      const macroScene = await WebGAL.macroManager.resolveMacroScene(
+        backlogFile.saveScene.sceneUrl,
+        sceneFetcher,
+        sceneParser,
+      );
+      if (!isLatest()) return;
+      if (macroScene) {
+        WebGAL.sceneManager.sceneData.currentScene = macroScene;
+      }
+    } else {
+      const res = await loadCompiledScene(backlogFile.saveScene.sceneUrl, backlogFile.saveScene.sceneName);
+      if (!isLatest()) return;
+      loadedCompiled = res.compiled;
+      WebGAL.sceneManager.sceneData.currentScene = res.scene;
+      WebGAL.sceneManager.settledScenes.add(res.scene.sceneUrl);
+    }
+    applyBacklogRestore(loadedCompiled);
+  });
 };

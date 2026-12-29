@@ -1,3 +1,4 @@
+import type { HTMLAttributes } from 'react';
 import { EnhancedNode } from '@/Stage/TextBox/TextBox';
 
 export interface ITextboxProps {
@@ -22,4 +23,6 @@ export interface ITextboxProps {
   lineLimit: number;
   isUseStroke: boolean;
   textboxOpacity: number;
+  textboxMode?: string;
+  surfaceHandlers?: HTMLAttributes<HTMLDivElement>;
 }

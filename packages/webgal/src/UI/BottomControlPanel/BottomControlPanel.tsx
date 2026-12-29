@@ -1,6 +1,6 @@
 import { switchAuto } from '@/Core/controller/gamePlay/autoPlay';
 import { backToTitle } from '@/Core/controller/gamePlay/backToTitle';
-import { switchFast } from '@/Core/controller/gamePlay/fastSkip';
+import { skipReadSegment, switchFast } from '@/Core/controller/gamePlay/fastSkip';
 import { loadGame } from '@/Core/controller/storage/loadGame';
 import { saveGame } from '@/Core/controller/storage/saveGame';
 import { showGlogalDialog, switchControls } from '@/UI/GlobalDialog/GlobalDialog';
@@ -11,6 +11,7 @@ import useTrans from '@/hooks/useTrans';
 import { setMenuPanelTag, setVisibility } from '@/store/GUIReducer';
 import { componentsVisibility, MenuPanelTag } from '@/store/guiInterface';
 import { RootState } from '@/store/store';
+import { WebGAL } from '@/Core/WebGAL';
 import {
   AlignTextLeftOne,
   DoubleDown,
@@ -18,13 +19,16 @@ import {
   DoubleUp,
   FolderOpen,
   FullScreen,
+  GoEnd,
   Home,
   Lock,
   OffScreen,
+  Picture,
   PlayOne,
   PreviewCloseOne,
   PreviewOpen,
   ReplayMusic,
+  Return,
   Save,
   SettingTwo,
   TreeDiagram,
@@ -50,7 +54,11 @@ export const BottomControlPanel = () => {
   }
   const { isSupported: isFullscreenSupport, isFullScreen, toggle: toggleFullscreen } = useFullScreen();
   const GUIStore = useSelector((state: RootState) => state.GUI);
+  const appreciationData = useSelector((state: RootState) => state.userData.appreciationData);
   const enableFlowchart = useSelector((state: RootState) => state.userData.globalGameVar.Enable_flowchart === true);
+  const hasGallery =
+    GUIStore.enableAppreciationMode &&
+    (appreciationData.bgm.length > 0 || appreciationData.cg.length > 0 || WebGAL.galleryManager.hasGallery());
   const stageState = useStageState();
   const dispatch = useDispatch();
   const setComponentVisibility = (component: keyof componentsVisibility, visibility: boolean) => {
@@ -85,7 +93,11 @@ export const BottomControlPanel = () => {
     // <div className={styles.ToCenter}>
     <>
       {GUIStore.showTextBox && stageState.enableFilm === '' && (
-        <div className={styles.main} style={{ visibility: GUIStore.controlsVisibility ? 'visible' : 'hidden' }}>
+        <div
+          id="wgBottomControlPanel"
+          className={styles.main}
+          style={{ visibility: GUIStore.controlsVisibility ? 'visible' : 'hidden' }}
+        >
           {GUIStore.showTextBox && (
             <span
               className={styles.singleButton}
@@ -222,6 +234,19 @@ export const BottomControlPanel = () => {
             <span className={styles.button_text}>{t('buttons.forward')}</span>
           </span>
           <span
+            id="Button_ControlPanel_skipRead"
+            className={styles.singleButton}
+            style={{ fontSize }}
+            onClick={() => {
+              playSeClick();
+              skipReadSegment();
+            }}
+            onMouseEnter={playSeEnter}
+          >
+            <GoEnd className={styles.button} theme="outline" size={size} fill="#f5f5f7" strokeWidth={strokeWidth} />
+            <span className={styles.button_text}>{t('buttons.skipReadScene')}</span>
+          </span>
+          <span
             className={styles.singleButton + ' ' + styles.fastsave}
             style={{ fontSize }}
             onClick={() => {
@@ -304,6 +329,34 @@ export const BottomControlPanel = () => {
             />
             <span className={styles.button_text}>{t('buttons.options')}</span>
           </span>
+          {hasGallery && !GUIStore.isInReplayMode && (
+            <span
+              className={styles.singleButton}
+              style={{ fontSize }}
+              onClick={() => {
+                playSeClick();
+                setComponentVisibility('showExtra', true);
+              }}
+              onMouseEnter={playSeEnter}
+            >
+              <Picture className={styles.button} theme="outline" size={size} fill="#f5f5f7" strokeWidth={strokeWidth} />
+              <span className={styles.button_text}>{t('buttons.gallery')}</span>
+            </span>
+          )}
+          {GUIStore.isInReplayMode && (
+            <span
+              className={`${styles.singleButton} ${styles.button_on}`}
+              style={{ fontSize }}
+              onClick={() => {
+                playSeClick();
+                WebGAL.galleryManager.exitSceneReplay();
+              }}
+              onMouseEnter={playSeEnter}
+            >
+              <Return className={styles.button} theme="outline" size={size} fill="#f5f5f7" strokeWidth={strokeWidth} />
+              <span className={styles.button_text}>{t('buttons.exitReplay')}</span>
+            </span>
+          )}
           <span
             className={styles.singleButton}
             style={{ fontSize }}

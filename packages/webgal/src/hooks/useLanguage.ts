@@ -6,6 +6,7 @@ import { useGenSyncRef } from './useGenSyncRef';
 import { logger } from '@/Core/util/logger';
 import { setStorage } from '@/Core/controller/storage/storageController';
 import { language } from '@/config/language';
+import { WebGAL } from '@/Core/WebGAL';
 
 export function getLanguageName(lang: language): string {
   return language[lang];
@@ -21,6 +22,7 @@ export default function useLanguage() {
 
     const languageName = getLanguageName(lang);
     i18n.changeLanguage(languageName);
+    void WebGAL.textTableManager.setLocaleForUiLanguage(languageName);
 
     dispatch(setOptionData({ key: 'language', value: lang }));
     logger.info('设置语言: ' + languageName);

@@ -1,4 +1,10 @@
-import type { IEffect, IFigurePosition, IStageState, ITransform } from '@/Core/Modules/stage/stageInterface';
+import type {
+  IEffect,
+  IFigureLayoutOptions,
+  IFigurePosition,
+  IStageState,
+  ITransform,
+} from '@/Core/Modules/stage/stageInterface';
 import {
   FIGURE_KEYS,
   FIGURE_POSITIONS,
@@ -17,25 +23,38 @@ import { prefetchCurrentSceneByProgress } from '@/Core/util/prefetcher/progressP
 import { getCharacterIdentity } from '@/Core/controller/stage/pixi/characterFigure';
 import { characterResource, resourceKey } from './assets/resourceTypes';
 import { prepareFigureDiff } from './prepareFigureDiff';
+import { computeFigureLayout, applyFigureLayout } from './figureLayout';
+import { resolveMaskEasing } from './animations/maskTransition';
+import * as PIXI from 'pixi.js';
+import * as popmotion from 'popmotion';
 
 interface ISyncFigureSlotPayload {
   key: string;
   sourceUrl: string;
   position: IFigurePosition;
+  /** 自由立绘像素坐标与缩放模式，与基准位置一样只在创建/重建时落地 */
+  layout?: IFigureLayoutOptions;
   /** Live2D 自定义绘制范围，与位置一样只在创建时落地 */
   bounds?: [number, number, number, number];
   skipAnimation: boolean;
 }
 
 /**
- * 立绘对象的身份：图片地址、基准位置、Live2D 绘制范围。
+ * 立绘对象的身份：图片地址、基准位置、像素布局、Live2D 绘制范围。
  *
- * 这三者都只在创建舞台对象时落地（基准位置写进 setBaseX，绘制范围写进模型的 pivot 与遮罩），
+ * 这几者都只在创建舞台对象时落地（基准位置/像素布局写进 setBaseX/setBaseY，绘制范围写进模型的 pivot 与遮罩），
  * 事后没有就地修改的通路。所以身份一变就必须关掉旧立绘再开新的，否则改动会被静默吞掉。
  * 其余参数（zIndex、blendMode、动作、表情、皮肤、眨眼、注视）都有各自的更新通路，不属于身份。
  */
-function getFigureIdentity({ sourceUrl, position, bounds }: ISyncFigureSlotPayload): string {
-  return JSON.stringify([sourceUrl, position, normalizeFigureBounds(bounds)]);
+function getFigureIdentity({ sourceUrl, position, layout, bounds }: ISyncFigureSlotPayload): string {
+  return JSON.stringify([
+    sourceUrl,
+    position,
+    layout?.left ?? null,
+    layout?.top ?? null,
+    layout?.fitMode ?? 'contain',
+    normalizeFigureBounds(bounds),
+  ]);
 }
 
 /**
@@ -52,12 +71,15 @@ function getEnterDuration(stageState: IStageState, target: string, isBg: boolean
 }
 
 export function syncPixiStageState(stageState: IStageState, options: IResolvedStageCommitOptions) {
+  const effectiveSkipAnimation =
+    options.skipAnimation || (WebGAL.gameplay.pixiStage?.hasStageTransitionSnapshot() ?? false);
   if (options.syncPixiStage) {
-    syncBg(stageState, options.skipAnimation);
+    syncBg(stageState, effectiveSkipAnimation);
     try {
-      syncFigures(stageState, options.skipAnimation);
+      syncFigures(stageState, effectiveSkipAnimation);
     } finally {
       WebGAL.figureDiffManager.clear();
+      WebGAL.figureMoveManager.clear();
     }
     syncLive2d(stageState);
     syncFigureMetaData(stageState);
@@ -108,15 +130,18 @@ function syncBg(stageState: IStageState, skipAnimation: boolean) {
     if (currentBg) {
       removeBg(currentBg, skipAnimation);
     }
+    const isSkipAnimation = skipAnimation || WebGAL.gameplay.skipAnimation;
+    const enterDuration = isSkipAnimation ? 0 : getEnterDuration(stageState, thisBgKey, true);
+    pixiStage.setNextBgBackdropDuration(enterDuration);
     addBg(thisBgKey, bgName);
     logger.debug('重设背景');
-    const isSkipAnimation = skipAnimation || WebGAL.gameplay.skipAnimation;
-    setEbg(bgName, isSkipAnimation ? 0 : getEnterDuration(stageState, thisBgKey, true));
+    setEbg(bgName, enterDuration);
     return;
   }
 
   if (!currentBg) return;
   const exitDuration = removeBg(currentBg, skipAnimation);
+  pixiStage.clearBgBackdrop(exitDuration);
   setEbg(bgName, exitDuration, 'cubic-bezier(0.5, 0, 0.75, 0)');
 }
 
@@ -135,10 +160,19 @@ function syncFigures(stageState: IStageState, skipAnimation: boolean) {
   }
 
   for (const fig of stageState.freeFigure) {
+    const layout: IFigureLayoutOptions | undefined =
+      fig.left !== undefined || fig.top !== undefined || fig.fitMode !== undefined
+        ? {
+            ...(fig.left !== undefined ? { left: fig.left } : {}),
+            ...(fig.top !== undefined ? { top: fig.top } : {}),
+            ...(fig.fitMode !== undefined ? { fitMode: fig.fitMode } : {}),
+          }
+        : undefined;
     syncFigureSlot({
       key: fig.key,
       sourceUrl: fig.name,
       position: fig.basePosition,
+      layout,
       bounds: getBounds(fig.key),
       skipAnimation,
     });
@@ -193,7 +227,7 @@ function syncCharacterFigures(stageState: IStageState, skipAnimation: boolean) {
 }
 
 function syncFigureSlot(payload: ISyncFigureSlotPayload) {
-  const { key, sourceUrl, position, skipAnimation } = payload;
+  const { key, sourceUrl, position, layout, skipAnimation } = payload;
   const pixiStage = WebGAL.gameplay.pixiStage;
   if (!pixiStage) return;
   const softInAniKey = `${key}-softin`;
@@ -203,26 +237,127 @@ function syncFigureSlot(payload: ISyncFigureSlotPayload) {
   if (sourceUrl) {
     const identity = getFigureIdentity(payload);
     if (currentFigure?.figureIdentity === identity) return;
+    const moveMark = currentFigure ? WebGAL.figureMoveManager.consume(key) : undefined;
+    if (
+      moveMark &&
+      currentFigure &&
+      currentFigure.sourceUrl === sourceUrl &&
+      (currentFigure.sourceType === 'img' || currentFigure.sourceType === 'gif') &&
+      currentFigure.pixiContainer
+    ) {
+      const container = currentFigure.pixiContainer;
+      const sprite = container.children?.[0] as PIXI.Sprite | undefined;
+      if (sprite && sprite.texture?.valid) {
+        currentFigure.figureIdentity = identity;
+        const targetMetrics = computeFigureLayout(
+          sprite.texture.width,
+          sprite.texture.height,
+          position,
+          pixiStage.stageWidth,
+          pixiStage.stageHeight,
+          layout,
+        );
+        const moveAnimKey = `${key}-move`;
+        pixiStage.removeAnimation(moveAnimKey);
+        if (skipAnimation || WebGAL.gameplay.skipAnimation || moveMark.duration <= 0) {
+          applyFigureLayout(
+            container,
+            sprite,
+            sprite.texture,
+            position,
+            pixiStage.stageWidth,
+            pixiStage.stageHeight,
+            layout,
+          );
+          pixiStage.requestRender();
+          return;
+        }
+        const fromBaseX = container.getBaseX();
+        const fromBaseY = container.getBaseY();
+        const fromScaleX = sprite.scale.x;
+        const fromScaleY = sprite.scale.y;
+        const easeFn = resolveMaskEasing(moveMark.ease);
+        let tween: ReturnType<typeof popmotion.animate> | null = null;
+        let stopped = false;
+        const stopTween = () => {
+          stopped = true;
+          if (tween) {
+            tween.stop();
+            tween = null;
+          }
+        };
+        pixiStage.registerAnimation(
+          {
+            setStartState: () => {
+              tween = popmotion.animate({
+                from: 0,
+                to: 1,
+                duration: moveMark.duration,
+                ease: easeFn,
+                onUpdate: (t) => {
+                  if (stopped) return;
+                  container.setBaseX(fromBaseX + (targetMetrics.baseX - fromBaseX) * t);
+                  container.setBaseY(fromBaseY + (targetMetrics.baseY - fromBaseY) * t);
+                  sprite.scale.set(
+                    fromScaleX + (targetMetrics.targetScale - fromScaleX) * t,
+                    fromScaleY + (targetMetrics.targetScale - fromScaleY) * t,
+                  );
+                  pixiStage.requestRender();
+                },
+              });
+            },
+            setEndState: () => {
+              stopTween();
+              applyFigureLayout(
+                container,
+                sprite,
+                sprite.texture,
+                position,
+                pixiStage.stageWidth,
+                pixiStage.stageHeight,
+                layout,
+              );
+              pixiStage.requestRender();
+            },
+            tickerFunc: () => {},
+            forceStopWithoutSetEndState: () => {
+              stopTween();
+            },
+          },
+          moveAnimKey,
+          key,
+        );
+        return;
+      }
+    }
     const sameGeometry =
       currentFigure?.figureIdentity === getFigureIdentity({ ...payload, sourceUrl: currentFigure?.sourceUrl ?? '' });
-    const isDiff =
-      !!currentFigure && sameGeometry && WebGAL.figureDiffManager.consume(key, currentFigure.sourceUrl, sourceUrl);
-    const diffAnimation = isDiff && !skipAnimation ? prepareFigureDiff(currentFigure!, sourceUrl) : undefined;
-    if (currentFigure && diffAnimation) {
+    const diffMark = currentFigure
+      ? WebGAL.figureDiffManager.consume(key, currentFigure.sourceUrl, sourceUrl)
+      : undefined;
+    const canTryDiff =
+      !!currentFigure &&
+      !!diffMark &&
+      (diffMark.mode === 'replace' ? currentFigure.sourceType === 'img' : sameGeometry);
+    const diffResult =
+      canTryDiff && !skipAnimation ? prepareFigureDiff(currentFigure, sourceUrl, position, diffMark, layout) : undefined;
+    if (currentFigure && diffResult?.handled) {
       currentFigure.figureIdentity = identity;
-      pixiStage.registerAnimation(diffAnimation, softInAniKey, key);
+      if (diffResult.animation) {
+        pixiStage.registerAnimation(diffResult.animation, softInAniKey, key);
+      }
       return;
     }
     // 差分是同一立绘，未能混合时新对象也要接替旧对象的遮挡顺序，而不是排到同层末尾。
     const diffIndex =
-      isDiff && currentFigure?.pixiContainer
+      diffMark?.preserveOrder && sameGeometry && currentFigure?.pixiContainer
         ? pixiStage.figureContainer.getChildIndex(currentFigure.pixiContainer)
         : -1;
     if (currentFigure) {
       removeFig(currentFigure, softInAniKey, skipAnimation);
     }
     // 入场动画由 changeFigure / changeFigureDiff 作为演出产出，这里只负责创建舞台对象
-    addFigure(key, sourceUrl, position);
+    addFigure(key, sourceUrl, position, layout);
     // 舞台对象是同步入表的，这里记下它是按哪份身份创建的，供下次同步比对
     const newFigure = pixiStage.getStageObjByKey(key);
     if (newFigure) {
@@ -344,7 +479,7 @@ function addBg(key: string, url: string) {
   }
 }
 
-function addFigure(key: string, url: string, position: IFigurePosition) {
+function addFigure(key: string, url: string, position: IFigurePosition, layout?: IFigureLayoutOptions) {
   const pixiStage = WebGAL.gameplay.pixiStage;
   if (!pixiStage) return;
   const baseUrl = window.location.origin;
@@ -355,6 +490,6 @@ function addFigure(key: string, url: string, position: IFigurePosition) {
   } else if (url.endsWith('.skel') || figureType === 'spine') {
     pixiStage.addSpineFigure(key, url, position);
   } else {
-    pixiStage.addFigure(key, url, position);
+    pixiStage.addFigure(key, url, position, layout);
   }
 }

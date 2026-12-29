@@ -4,6 +4,7 @@ import { continueSentence } from '@/Core/controller/gamePlay/nextSentence';
 import { WEBGAL_NONE } from '@/Core/constants';
 import { getBooleanArgByKey } from '@/Core/util/getSentenceArg';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
+import { TimelineScheduler } from '@/Core/Modules/perform/timelineScheduler';
 
 /**
  * 获取随机演出名称
@@ -22,7 +23,10 @@ export class PerformController {
   public performList: Array<IPerform> = [];
   private pendingPerformList: Array<IPendingPerform> = [];
   private isCollectingPerforms = false;
-  private stopTimeoutMap = new WeakMap<IPerform, ReturnType<typeof setTimeout>>();
+  public readonly scheduler = new TimelineScheduler();
+  private performTimerIds = new WeakMap<IPerform, string>();
+  private nextTimerSeq = 1;
+  private waitBarriers: Array<{ target: string; canSkip: boolean; onDone: () => void }> = [];
 
   /**
    * 判断 perform 名称是否匹配（支持前缀匹配，用于清理并行演出）
@@ -150,6 +154,7 @@ export class PerformController {
       }
     }
     stageStateManager.commit();
+    this.flushWaitBarriers();
     if (isGoNext && goNextWhenOver) {
       continueSentence();
     }
@@ -169,16 +174,15 @@ export class PerformController {
     perform.isStarted = true;
     perform.startFunction?.();
 
-    // 演出持续 duration 毫秒后自动回收；同步清理会使演出刚启动就结束。
-    const stopTimeout = setTimeout(() => {
-      // perform.stopFunction();
-      // perform.isOver = true;
+    // 演出持续 duration 毫秒后由统一帧时钟自动回收
+    const timerId = `perform#${this.nextTimerSeq++}`;
+    this.performTimerIds.set(perform, timerId);
+    this.scheduler.schedule(timerId, perform.duration, () => {
       if (!perform.isHoldOn) {
-        // 如果不是保持演出，清除
         this.softUnmountPerformObject(perform);
       }
-    }, perform.duration);
-    this.stopTimeoutMap.set(perform, stopTimeout);
+      this.flushWaitBarriers();
+    });
 
     const hasContinue = getBooleanArgByKey(script, 'continue') ?? false;
     if (hasContinue) perform.goNextWhenOver = true;
@@ -285,6 +289,7 @@ export class PerformController {
     this.performList.splice(idx, 1);
     this.erasePerformFromState(perform.performName);
     stageStateManager.commit();
+    this.flushWaitBarriers();
     if (perform.goNextWhenOver) {
       this.goNextWhenOver();
     }
@@ -296,6 +301,8 @@ export class PerformController {
 
   public removeAllPerform() {
     this.pendingPerformList = [];
+    this.waitBarriers = [];
+    this.scheduler.clear();
     for (const e of this.performList) {
       this.clearPerformTimeout(e);
       this.stopStartedPerform(e);
@@ -303,11 +310,65 @@ export class PerformController {
     this.performList = [];
   }
 
+  public hasActivePerform(target: string): boolean {
+    if (!target) return false;
+    return this.performList.some((e) => this.matchPerformName(e.performName, target));
+  }
+
+  /**
+   * Named perform barrier (`OpCode.WAIT_PERFORM`).
+   * Returns `true` if the target perform is still active and VM must suspend.
+   */
+  public waitForPerform(target: string, options: { canSkip?: boolean; onDone: () => void }): boolean {
+    if (!this.hasActivePerform(target)) {
+      options.onDone();
+      return false;
+    }
+    this.waitBarriers.push({
+      target,
+      canSkip: options.canSkip ?? false,
+      onDone: options.onDone,
+    });
+    return true;
+  }
+
+  public settleMatchingPerforms(target: string): void {
+    for (let i = 0; i < this.performList.length; i++) {
+      const e = this.performList[i];
+      if (this.matchPerformName(e.performName, target)) {
+        this.stopStartedPerform(e);
+        this.clearPerformTimeout(e);
+        this.performList.splice(i, 1);
+        i--;
+        this.erasePerformFromState(e.performName);
+      }
+    }
+    stageStateManager.commit();
+    this.flushWaitBarriers();
+  }
+
+  private flushWaitBarriers(): void {
+    if (this.waitBarriers.length === 0) return;
+    const ready: Array<() => void> = [];
+    const remaining: typeof this.waitBarriers = [];
+    for (const b of this.waitBarriers) {
+      if (!this.hasActivePerform(b.target)) {
+        ready.push(b.onDone);
+      } else {
+        remaining.push(b);
+      }
+    }
+    this.waitBarriers = remaining;
+    for (const cb of ready) {
+      cb();
+    }
+  }
+
   private clearPerformTimeout(perform: IPerform) {
-    const stopTimeout = this.stopTimeoutMap.get(perform);
-    if (stopTimeout) {
-      clearTimeout(stopTimeout);
-      this.stopTimeoutMap.delete(perform);
+    const timerId = this.performTimerIds.get(perform);
+    if (timerId) {
+      this.scheduler.cancel(timerId);
+      this.performTimerIds.delete(perform);
     }
   }
 
@@ -331,9 +392,8 @@ export class PerformController {
         isBlockingNext = true;
     });
     if (isBlockingNext) {
-      // 有阻塞，提前结束
-      // 其他演出仍阻塞推进，间隔重试以等待其结束，避免同步递归占住主线程。
-      setTimeout(this.goNextWhenOver, 100);
+      // 其他演出仍阻塞推进，由统一帧时钟重试，避免分散 setTimeout 漂移
+      this.scheduler.schedule('goNextWhenOver-retry', 100, this.goNextWhenOver);
     } else {
       continueSentence();
     }

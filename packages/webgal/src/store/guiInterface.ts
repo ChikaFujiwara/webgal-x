@@ -26,6 +26,7 @@ export interface IGuiState {
   titleBg: string; // 标题背景图片
   logoImage: string[];
   showExtra: boolean;
+  isInReplayMode: boolean;
   showGlobalDialog: boolean;
   showPanicOverlay: boolean;
   isEnterGame: boolean;

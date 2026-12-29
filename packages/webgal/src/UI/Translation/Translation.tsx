@@ -1,61 +1,52 @@
 import useLanguage from '@/hooks/useLanguage';
 import { useEffect, useState } from 'react';
 import s from './translation.module.scss';
-import languages, { language } from '@/config/language';
+import languages, { language, resolveStartupLanguageDecision } from '@/config/language';
 import { useSelector } from 'react-redux';
 import { RootState } from '@/store/store';
+import { WebGAL } from '@/Core/WebGAL';
 
 export default function Translation() {
   const setLanguage = useLanguage();
 
   const [isShowSelectLanguage, setIsShowSelectLanguage] = useState(false);
+  const [selectableLangKeys, setSelectableLangKeys] = useState<string[]>(() => Object.keys(languages));
+  const [isConfigLoaded, setIsConfigLoaded] = useState(() => Object.keys(WebGAL.gameConfig ?? {}).length > 0);
   const globalVar = useSelector((state: RootState) => state.userData.globalGameVar);
-  const defaultLang = globalVar['Default_Language'] ?? '';
+  const defaultLang = String(globalVar['Default_Language'] ?? '').trim();
 
-  const setLang = (langId: language) => {
+  const setLang = (langId: language, syncStorage = true) => {
     setIsShowSelectLanguage(false);
-    setLanguage(langId);
+    setLanguage(langId, syncStorage);
   };
 
   useEffect(() => {
-    const lang = window?.localStorage.getItem('lang');
-    if (!lang) {
-      setIsShowSelectLanguage(true);
-      if (defaultLang) {
-        switch (defaultLang) {
-          case 'zh_CN':
-            setLang(language.zhCn);
-            break;
-          case 'zh_TW':
-            setLang(language.zhTw);
-            break;
-          case 'en':
-            setLang(language.en);
-            break;
-          case 'ja':
-            setLang(language.jp);
-            break;
-          case 'fr':
-            setLang(language.fr);
-            break;
-          case 'de':
-            setLang(language.de);
-            break;
-          case 'pt_BR':
-            setLang(language.ptBr);
-            break;
-          case 'ko':
-            setLang(language.ko);
-            break;
-          default:
-            setLang(language.zhCn);
-            break;
-        }
-      }
+    const onGameInfoLoaded = () => setIsConfigLoaded(true);
+    WebGAL.events.gameInfoLoaded.on(onGameInfoLoaded);
+    // 配置加载失败时兜底，避免一直停留在空白启动画面
+    const fallbackTimer = window.setTimeout(() => setIsConfigLoaded(true), 2000);
+    return () => {
+      WebGAL.events.gameInfoLoaded.off(onGameInfoLoaded);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const storedLang = window?.localStorage.getItem('lang');
+    // 等待游戏配置加载完成再决定是否显示语言选择，避免配置了默认语言时闪一下选择界面
+    if ((!storedLang || storedLang.trim() === '') && !isConfigLoaded) return;
+    const decision = resolveStartupLanguageDecision({
+      storedLang,
+      defaultLanguageConfig: defaultLang,
+      availableTextLocales: WebGAL.textTableManager.getAvailableLocales(),
+    });
+    if (decision.action === 'apply') {
+      setLang(decision.lang, decision.syncStorage);
     } else {
-      setLanguage(Number(window?.localStorage.getItem('lang')), false);
+      setSelectableLangKeys(decision.languageKeys);
+      setIsShowSelectLanguage(true);
     }
-  }, [defaultLang]);
+  }, [defaultLang, isConfigLoaded]);
 
   return (
     <>
@@ -64,7 +55,7 @@ export default function Translation() {
           <div className={s.langWrapper}>
             <div className={s.lang}>LANGUAGE SELECT</div>
             <div className={s.langSelect}>
-              {Object.keys(languages).map((key) => (
+              {selectableLangKeys.map((key) => (
                 <div
                   key={key}
                   className={s.langSelectButton}

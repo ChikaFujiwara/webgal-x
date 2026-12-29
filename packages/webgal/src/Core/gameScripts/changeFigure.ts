@@ -8,16 +8,25 @@ import {
   getNumberArgByKey,
   getStringArgByKey,
 } from '@/Core/util/getSentenceArg';
-import { figureStateKeyByPosition, IFreeFigure, normalizeFigureBounds } from '@/Core/Modules/stage/stageInterface';
+import {
+  baseTransform,
+  figureStateKeyByPosition,
+  IFigureFitMode,
+  IFreeFigure,
+  ITransform,
+  normalizeFigureBounds,
+} from '@/Core/Modules/stage/stageInterface';
 import { AnimationFrame } from '@/Core/Modules/animations';
 import { generateTransformAnimationObj } from '@/Core/controller/stage/pixi/animations/generateTransformAnimationObj';
 import { generateTimelineObj } from '@/Core/controller/stage/pixi/animations/timeline';
 import { logger } from '@/Core/util/logger';
-import { applyAnimationEndState, getAnimateDuration } from '@/Core/Modules/animationFunctions';
+import { applyAnimationEndState, getAnimateDuration, getExitDuration } from '@/Core/Modules/animationFunctions';
 import { WebGAL } from '@/Core/WebGAL';
 import { baseBlinkParam, baseFocusParam, BlinkParam, FocusParam } from '@/Core/live2DCore';
 import { DEFAULT_FIG_IN_DURATION, DEFAULT_FIG_OUT_DURATION, WEBGAL_NONE } from '../constants';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
+import { stageResource } from '@/Core/controller/stage/pixi/assets/resourceTypes';
+import { wrapAnimationWithMaskTransition } from '@/Core/controller/stage/pixi/animations/maskTransition';
 import { parseTransformFrame } from './parseTransformFrame';
 import { setFigureAssociatedAnimation } from './figureAssociatedAnimation';
 /**
@@ -35,13 +44,34 @@ export function changeFigure(sentence: ISentence): IPerform {
     content = '';
   }
 
-  // 根据参数设置指定位置
-  const pos = getFigurePositionFromArgs(sentence) || 'center';
-
   // id 与 自由立绘
   let key = getStringArgByKey(sentence, 'id') ?? '';
   const isFreeFigure = key ? true : false;
+
+  // 像素坐标定位与原尺寸模式（仅对自由立绘 -id= 生效）
+  const argPos = getFigurePositionFromArgs(sentence);
+  const keepPos = getBooleanArgByKey(sentence, 'keepPos') ?? false;
+  const argX = getNumberArgByKey(sentence, 'x');
+  const argY = getNumberArgByKey(sentence, 'y');
+  const noScaleArg = getBooleanArgByKey(sentence, 'noScale');
+
+  const currentState = stageStateManager.getCalculationStageState();
+  const figWithKey = key !== '' ? currentState.freeFigure.find((e) => e.key === key) : undefined;
+
+  // 根据参数设置指定位置（-keepPos 时保留原自由立绘的基准位置与像素坐标）
+  const pos = argPos || (isFreeFigure && keepPos && figWithKey ? figWithKey.basePosition : 'center');
   const id = key ? key : `fig-${pos}`;
+  const effectiveLeft = isFreeFigure ? (argX !== null ? argX : keepPos ? figWithKey?.left : undefined) : undefined;
+  const effectiveTop = isFreeFigure ? (argY !== null ? argY : keepPos ? figWithKey?.top : undefined) : undefined;
+  const effectiveFitMode: IFigureFitMode | undefined = isFreeFigure
+    ? noScaleArg !== null
+      ? noScaleArg
+        ? 'none'
+        : undefined
+      : keepPos
+      ? figWithKey?.fitMode
+      : undefined
+    : undefined;
 
   // live2d 或 spine 相关
   let motion = getStringArgByKey(sentence, 'motion') ?? '';
@@ -73,14 +103,20 @@ export function changeFigure(sentence: ISentence): IPerform {
   // 其他参数
   const transformString = getStringArgByKey(sentence, 'transform');
   const ease = getStringArgByKey(sentence, 'ease') ?? '';
-  let duration = getNumberArgByKey(sentence, 'duration') ?? DEFAULT_FIG_IN_DURATION;
+  const explicitDuration = getNumberArgByKey(sentence, 'duration');
+  const explicitExitDuration = getNumberArgByKey(sentence, 'exitDuration');
+  let duration = explicitDuration ?? DEFAULT_FIG_IN_DURATION;
   const enterAnimation = getStringArgByKey(sentence, 'enter');
   const exitAnimation = getStringArgByKey(sentence, 'exit');
+  const maskFile = getStringArgByKey(sentence, 'mask') ?? '';
+  const maskInvert = getBooleanArgByKey(sentence, 'maskInvert') ?? false;
+  const maskFeather = getNumberArgByKey(sentence, 'maskFeather') ?? 0.12;
+  const moveMode = getBooleanArgByKey(sentence, 'move') ?? false;
   let zIndex = getNumberArgByKey(sentence, 'zIndex') ?? -1;
   let blendMode = getStringArgByKey(sentence, 'blendMode');
   const enterDuration = getNumberArgByKey(sentence, 'enterDuration') ?? duration;
   duration = enterDuration;
-  const exitDuration = getNumberArgByKey(sentence, 'exitDuration') ?? DEFAULT_FIG_OUT_DURATION;
+  const exitDuration = explicitExitDuration ?? DEFAULT_FIG_OUT_DURATION;
   const ignoreDefault = getBooleanArgByKey(sentence, 'ignoreDefault') ?? false;
 
   // 图片立绘的口型、眨眼差分
@@ -93,32 +129,111 @@ export function changeFigure(sentence: ISentence): IPerform {
    * 判定口径与 syncFigureSlot 保持一致。位置立绘的位置已经编码在 key 里，无需再比。
    * 未写 -bounds 的语句沿用旧绘制范围，不算身份变化。
    */
-  const currentState = stageStateManager.getCalculationStageState();
   const currentBounds = currentState.live2dMotion.find((e) => e.target === id)?.overrideBounds;
   const isBoundsChanged =
     !!boundsFromArgs && !isEqual(normalizeFigureBounds(bounds), normalizeFigureBounds(currentBounds));
   let isIdentityChanged = true;
+  let oldUrl = '';
   if (key !== '') {
-    const figWithKey = currentState.freeFigure.find((e) => e.key === key);
+    oldUrl = figWithKey?.name ?? '';
     if (
       (!figWithKey && content === '') ||
-      (figWithKey && figWithKey.name === content && figWithKey.basePosition === pos && !isBoundsChanged)
+      (figWithKey &&
+        figWithKey.name === content &&
+        figWithKey.basePosition === pos &&
+        figWithKey.left === effectiveLeft &&
+        figWithKey.top === effectiveTop &&
+        (figWithKey.fitMode ?? 'contain') === (effectiveFitMode ?? 'contain') &&
+        !isBoundsChanged)
     ) {
       isIdentityChanged = false;
     }
-  } else if (currentState[figureStateKeyByPosition[pos]] === content && !isBoundsChanged) {
-    isIdentityChanged = false;
+  } else {
+    oldUrl = currentState[figureStateKeyByPosition[pos]];
+    if (oldUrl === content && !isBoundsChanged) {
+      isIdentityChanged = false;
+    }
   }
+  const chainedMark = WebGAL.figureDiffManager.peek(id);
+  const oldEffect = currentState.effects.find((e) => e.target === id)?.transform;
+  const oldAnimSetting = currentState.animationSettings.find((a) => a.target === id);
+  const crossDissolveSourceUrl = chainedMark?.sourceUrl ?? oldUrl;
+  const canCrossDissolveCandidate =
+    isIdentityChanged &&
+    content !== '' &&
+    !isBoundsChanged &&
+    !enterAnimation &&
+    !maskFile &&
+    !oldAnimSetting?.exitAnimationName &&
+    isStaticImageUrl(crossDissolveSourceUrl) &&
+    isStaticImageUrl(content);
+  // In-place smooth move for same-image free figure when `-move` is specified
+  if (isFreeFigure && moveMode && figWithKey && content !== '' && content === figWithKey.name && !isBoundsChanged) {
+    const movedFigure: IFreeFigure = {
+      key,
+      name: content,
+      basePosition: pos,
+      ...(effectiveLeft !== undefined ? { left: effectiveLeft } : {}),
+      ...(effectiveTop !== undefined ? { top: effectiveTop } : {}),
+      ...(effectiveFitMode !== undefined ? { fitMode: effectiveFitMode } : {}),
+    };
+    const moveDuration = Math.max(0, enterDuration);
+    stageStateManager.setFreeFigureByKey(movedFigure);
+    if (zIndex >= 0) {
+      stageStateManager.setFigureMetaData([key, 'zIndex', zIndex, false]);
+    }
+    if (blendMode) {
+      stageStateManager.setFigureMetaData([key, 'blendMode', blendMode, false]);
+    }
+    WebGAL.figureMoveManager.mark(id, { duration: moveDuration, ease: ease || 'easeOut' });
+    const moveAnimKey = `${id}-move`;
+    return {
+      performName: `animation-${id}#move`,
+      duration: moveDuration,
+      isHoldOn: false,
+      startFunction: () => {},
+      stopFunction: () => {
+        WebGAL.gameplay.pixiStage?.removeAnimation(moveAnimKey);
+      },
+      blockingNext: () => false,
+      blockingAuto: () => true,
+    };
+  }
+
   /**
    * 处理 Effects
    *
    * 旧立绘的退场由提交阶段（syncFigureSlot）负责，这里只清演算状态，不碰舞台对象。
    */
+  let resolvedExitPerformDuration: number | null = null;
   if (isIdentityChanged) {
     // 必须先卸载旧的动画演出：它的 stopFunction 会写回终态，晚于清空 effects 会把旧变换复活
     WebGAL.gameplay.performController.unmountPerform(`animation-${id}`, true);
     stageStateManager.removeEffectByTargetId(id);
     stageStateManager.removeAnimationSettingsByTarget(id);
+    if (content === '') {
+      const offTarget = `${id}-off`;
+      if (exitAnimation) {
+        stageStateManager.updateAnimationSettings({
+          target: offTarget,
+          key: 'exitAnimationName',
+          value: exitAnimation,
+        });
+        stageStateManager.updateAnimationSettings({
+          target: offTarget,
+          key: 'exitAnimationIgnoreDefault',
+          value: ignoreDefault,
+        });
+      }
+      if (explicitExitDuration !== null || explicitDuration !== null) {
+        stageStateManager.updateAnimationSettings({
+          target: offTarget,
+          key: 'exitDuration',
+          value: Math.max(0, explicitExitDuration ?? explicitDuration!),
+        });
+      }
+      resolvedExitPerformDuration = getExitDuration(offTarget);
+    }
   }
   const setAnimationNames = (key: string, sentence: ISentence) => {
     // 如果立绘被关闭了，那么就不用设置了
@@ -136,8 +251,12 @@ export function changeFigure(sentence: ISentence): IPerform {
 
     function applyTransform(frame: AnimationFrame) {
       animationObj = generateTransformAnimationObj(key, frame, duration, ease, !ignoreDefault);
-      // 因为是切换，必须把一开始的 alpha 改为 0
-      animationObj[0].alpha = 0;
+      // 因为是切换，非遮罩切换把一开始的 alpha 改为 0；遮罩过渡由 MaskTransitionFilter 驱动显隐
+      if (!maskFile) {
+        animationObj[0].alpha = 0;
+      } else if (animationObj[0].alpha === undefined) {
+        animationObj[0].alpha = 1;
+      }
       const animationName = (Math.random() * 10).toString(16);
       WebGAL.animationManager.addAnimation(animationName, animationObj);
       duration = getAnimateDuration(animationName);
@@ -223,7 +342,14 @@ export function changeFigure(sentence: ISentence): IPerform {
     /**
      * 下面的代码是设置自由立绘的
      */
-    const freeFigureItem: IFreeFigure = { key, name: content, basePosition: pos };
+    const freeFigureItem: IFreeFigure = {
+      key,
+      name: content,
+      basePosition: pos,
+      ...(effectiveLeft !== undefined ? { left: effectiveLeft } : {}),
+      ...(effectiveTop !== undefined ? { top: effectiveTop } : {}),
+      ...(effectiveFitMode !== undefined ? { fitMode: effectiveFitMode } : {}),
+    };
     setAnimationNames(key, sentence);
     postFigureStateSet();
     stageStateManager.setFreeFigureByKey(freeFigureItem);
@@ -259,14 +385,59 @@ export function changeFigure(sentence: ISentence): IPerform {
   const enterAnimationDuration = enterAnimationName ? getAnimateDuration(enterAnimationName) : 0;
   const enterAnimationKey = `${key}-softin`;
 
+  if (canCrossDissolveCandidate) {
+    const newEffect = stageStateManager.getCalculationStageState().effects.find((e) => e.target === key)?.transform;
+    if (hasSameContainerFilters(oldEffect, newEffect)) {
+      WebGAL.figureDiffManager.mark(key, {
+        sourceUrl: crossDissolveSourceUrl,
+        targetUrl: content,
+        mode: 'replace',
+        duration: enterDuration,
+        ease,
+        oldAlpha: chainedMark?.oldAlpha ?? oldEffect?.alpha,
+        newAlpha: newEffect?.alpha,
+        preserveOrder: false,
+      });
+    }
+  }
+
+  const isExitingNow = isIdentityChanged && content === '';
   return {
-    performName: isEntering ? `animation-${key}` : `enter-${key}`,
-    duration,
+    performName: isEntering ? `animation-${key}` : isExitingNow ? `exit-${key}` : `enter-${key}`,
+    duration: isExitingNow && resolvedExitPerformDuration !== null ? resolvedExitPerformDuration : duration,
     isHoldOn: false,
     startFunction: () => {
-      if (!enterAnimationTimeline || WebGAL.gameplay.skipAnimation) return;
+      const stage = WebGAL.gameplay.pixiStage;
+      if (
+        !enterAnimationTimeline ||
+        enterAnimationDuration <= 0 ||
+        WebGAL.gameplay.skipAnimation ||
+        stage?.hasStageTransitionSnapshot() ||
+        stage?.hasAnimation(enterAnimationKey)
+      ) {
+        return;
+      }
       const animationObject = generateTimelineObj(enterAnimationTimeline, key, enterAnimationDuration);
-      WebGAL.gameplay.pixiStage?.registerAnimation(animationObject, enterAnimationKey, key);
+      if (!maskFile) {
+        stage?.registerAnimation(animationObject, enterAnimationKey, key);
+        return;
+      }
+      const container = stage?.getStageObjByKey(key)?.pixiContainer;
+      if (!stage || !container) {
+        stage?.registerAnimation(animationObject, enterAnimationKey, key);
+        return;
+      }
+      const wrappedAnim = wrapAnimationWithMaskTransition({
+        pixiStage: stage,
+        container,
+        baseAnim: animationObject,
+        maskFile,
+        maskInvert,
+        maskFeather,
+        duration: enterAnimationDuration || duration,
+        ease,
+      });
+      stage.registerAnimation(wrappedAnim, enterAnimationKey, key);
     },
     stopFunction: () => {
       WebGAL.gameplay.pixiStage?.removeAnimation(enterAnimationKey);
@@ -287,4 +458,22 @@ function getOverrideBoundsArr(raw: string): undefined | [number, number, number,
   isPass = isPass && parseOverrideBoundsResult.length === 4;
   if (isPass) return parseOverrideBoundsResult as [number, number, number, number];
   else return undefined;
+}
+
+const NON_FILTER_TRANSFORM_KEYS = new Set(['alpha', 'scale', 'position', 'rotation']);
+
+function isStaticImageUrl(url: string): boolean {
+  if (!url || url === WEBGAL_NONE) return false;
+  if (stageResource(url).kind !== 'texture') return false;
+  return !url.split(/[?#]/)[0].toLowerCase().endsWith('.gif');
+}
+
+function hasSameContainerFilters(oldTransform?: ITransform, newTransform?: ITransform): boolean {
+  for (const key of Object.keys(baseTransform) as Array<keyof ITransform>) {
+    if (NON_FILTER_TRANSFORM_KEYS.has(key)) continue;
+    if ((oldTransform?.[key] ?? baseTransform[key]) !== (newTransform?.[key] ?? baseTransform[key])) {
+      return false;
+    }
+  }
+  return true;
 }

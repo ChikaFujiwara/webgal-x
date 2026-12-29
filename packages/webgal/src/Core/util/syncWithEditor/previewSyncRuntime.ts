@@ -31,7 +31,7 @@ import type {
 import { webgalStore } from '@/store/store';
 import { setFontOptimization, setVisibility } from '@/store/GUIReducer';
 import { WebGAL } from '@/Core/WebGAL';
-import { sceneParser, WebgalParser } from '@/Core/parser/sceneParser';
+import { sceneParser } from '@/Core/parser/sceneParser';
 import { ISentence } from '@/Core/controller/scene/sceneInterface';
 import { runScript } from '@/Core/controller/gamePlay/runScript';
 import { continueSentence } from '@/Core/controller/gamePlay/nextSentence';
@@ -326,11 +326,16 @@ export const startPreviewSyncRuntime = () => {
   };
 
   const handleRunSnippet = (payload: RunSnippetPayload) => {
+    const runtimeParser = WebGAL.pluginHost.getRuntimeParser();
+    if (!runtimeParser) {
+      logger.warn('run-snippet requires @webgal/plugin-runtime-parser plugin');
+      return;
+    }
     cancelActiveSyncScene();
     targetTransformBaselines.invalidateBaselines();
     applyPreviewDebugVariables(payload.debugVariables);
-    const scene = WebgalParser.parse(payload.snippet, 'temp.txt', 'temp.txt');
-    (scene.sentenceList as unknown as ISentence[]).forEach((sentence) => {
+    const scene = runtimeParser.parseScene(payload.snippet, 'temp.txt', 'temp.txt') as { sentenceList: ISentence[] };
+    scene.sentenceList.forEach((sentence) => {
       runScript(sentence);
     });
   };
@@ -367,6 +372,11 @@ export const startPreviewSyncRuntime = () => {
   };
 
   const handleRunSceneContent = (payload: RunSceneContentPayload) => {
+    const runtimeParser = WebGAL.pluginHost.getRuntimeParser();
+    if (!runtimeParser) {
+      logger.warn('run-scene-content requires @webgal/plugin-runtime-parser plugin');
+      return;
+    }
     cancelActiveSyncScene();
     targetTransformBaselines.invalidateBaselines();
     resetStage(true);

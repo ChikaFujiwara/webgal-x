@@ -105,6 +105,51 @@ export class StageStateManager {
   private viewStageState: IStageState = cloneDeep(initState);
   private listeners = new Set<StageStateListener>();
   private commitHandler: StageCommitHandler | null = null;
+  private transTransactionDepth = 0;
+  private pendingTransCommit = false;
+  private _version = 0;
+
+  public get version(): number {
+    return this._version;
+  }
+
+  public isInTransTransaction(): boolean {
+    return this.transTransactionDepth > 0;
+  }
+
+  public beginTransTransaction(): void {
+    this.transTransactionDepth++;
+  }
+
+  public commitTransTransaction(options: IStageCommitOptions = {}): void {
+    if (this.transTransactionDepth > 0) {
+      this.transTransactionDepth--;
+    }
+    if (this.transTransactionDepth === 0 && this.pendingTransCommit) {
+      this.pendingTransCommit = false;
+      this.commit(options);
+    }
+  }
+
+  /**
+   * Return a structural-sharing immutable logic snapshot for Backlog / SaveData.
+   * Reuses unchanged sub-objects via copy-on-write updates instead of full `cloneDeep`.
+   */
+  public getLogicSnapshot(): IStageState {
+    const s = this.calculationStageState;
+    return {
+      ...s,
+      GameVar: { ...s.GameVar },
+      freeFigure: s.freeFigure.slice(),
+      characterFigures: (s.characterFigures ?? []).slice(),
+      effects: s.effects.slice(),
+      animationSettings: s.animationSettings.slice(),
+      PerformList: s.PerformList.slice(),
+      currentDialogSegments: (s.currentDialogSegments ?? []).slice(),
+      replacedUIlable: { ...s.replacedUIlable },
+      figureMetaData: { ...s.figureMetaData },
+    };
+  }
 
   public getCalculationStageState(): IStageState {
     return this.calculationStageState;
@@ -116,6 +161,7 @@ export class StageStateManager {
 
   public setStage<K extends keyof IStageState>(key: K, value: IStageState[K]) {
     this.calculationStageState[key] = value;
+    this._version++;
   }
 
   public setStageAndCommit<K extends keyof IStageState>(key: K, value: IStageState[K]) {
@@ -124,7 +170,12 @@ export class StageStateManager {
   }
 
   public setStageVar(payload: ISetGameVar) {
-    this.calculationStageState.GameVar[payload.key] = payload.value;
+    // Structural sharing: shallow-copy GameVar on write so prior Backlog snapshots stay immutable
+    this.calculationStageState.GameVar = {
+      ...this.calculationStageState.GameVar,
+      [payload.key]: payload.value,
+    };
+    this._version++;
   }
 
   public setStageVarAndCommit(payload: ISetGameVar) {
@@ -133,8 +184,9 @@ export class StageStateManager {
   }
 
   public replaceCalculationStageState(stageState: IStageState) {
-    // 读档、回溯与场景重建只恢复普通状态，不能携带上一次演算的换图意图。
+    // 读档、回溯与场景重建只恢复普通状态，不能携带上一次演算的换图/位移意图。
     WebGAL.figureDiffManager.clear();
+    WebGAL.figureMoveManager.clear();
     this.calculationStageState = cloneDeep(stageState);
     this.calculationStageState.characterFigures ??= [];
   }
@@ -166,24 +218,69 @@ export class StageStateManager {
     if (!activeTargets.includes(target)) return;
 
     const effectIndex = state.effects.findIndex((e) => e.target === target);
+    const nextEffects = state.effects.slice();
     if (effectIndex >= 0) {
-      if (!state.effects[effectIndex].transform) {
-        state.effects[effectIndex].transform = transform;
+      const prevEntry = nextEffects[effectIndex];
+      if (!prevEntry.transform) {
+        nextEffects[effectIndex] = {
+          ...prevEntry,
+          transform: transform
+            ? {
+                ...cloneDeep(baseTransform),
+                ...omitBy(transform, isUndefined),
+                scale: {
+                  ...(baseTransform.scale ?? {}),
+                  ...omitBy(transform.scale ?? {}, isUndefined),
+                },
+                position: {
+                  ...(baseTransform.position ?? {}),
+                  ...omitBy(transform.position ?? {}, isUndefined),
+                },
+              }
+            : cloneDeep(baseTransform),
+        };
       } else if (transform) {
-        const targetScale = state.effects[effectIndex].transform!.scale || {};
-        const targetPosition = state.effects[effectIndex].transform!.position || {};
-        if (transform.scale) Object.assign(targetScale, omitBy(transform.scale, isUndefined));
-        if (transform.position) Object.assign(targetPosition, omitBy(transform.position, isUndefined));
-        Object.assign(state.effects[effectIndex].transform!, omitBy(transform, isUndefined));
-        state.effects[effectIndex].transform!.scale = targetScale;
-        state.effects[effectIndex].transform!.position = targetPosition;
+        const prev = prevEntry.transform;
+        const nextScale = {
+          ...(prev.scale ?? {}),
+          ...omitBy(transform.scale ?? {}, isUndefined),
+        };
+        const nextPosition = {
+          ...(prev.position ?? {}),
+          ...omitBy(transform.position ?? {}, isUndefined),
+        };
+        nextEffects[effectIndex] = {
+          ...prevEntry,
+          transform: {
+            ...prev,
+            ...omitBy(transform, isUndefined),
+            scale: nextScale,
+            position: nextPosition,
+          },
+        };
       }
     } else {
-      state.effects.push({
+      const base = cloneDeep(baseTransform);
+      nextEffects.push({
         target,
-        transform: transform ? { ...baseTransform, ...transform } : { ...baseTransform },
+        transform: transform
+          ? {
+              ...base,
+              ...omitBy(transform, isUndefined),
+              scale: {
+                ...(base.scale ?? {}),
+                ...omitBy(transform.scale ?? {}, isUndefined),
+              },
+              position: {
+                ...(base.position ?? {}),
+                ...omitBy(transform.position ?? {}, isUndefined),
+              },
+            }
+          : base,
       });
     }
+    state.effects = nextEffects;
+    this._version++;
   }
 
   public updateEffectAndCommit(payload: IEffect) {
@@ -192,9 +289,10 @@ export class StageStateManager {
   }
 
   public removeEffectByTargetId(target: string) {
-    const index = this.calculationStageState.effects.findIndex((e) => e.target === target);
-    if (index >= 0) {
-      this.calculationStageState.effects.splice(index, 1);
+    const state = this.calculationStageState;
+    if (state.effects.some((e) => e.target === target)) {
+      state.effects = state.effects.filter((e) => e.target !== target);
+      this._version++;
     }
   }
 
@@ -204,17 +302,20 @@ export class StageStateManager {
     WebGAL.figureDiffManager.clear(target);
     const state = this.calculationStageState;
     const animationIndex = state.animationSettings.findIndex((a) => a.target === target);
+    const nextSettings = state.animationSettings.slice();
     if (animationIndex >= 0) {
-      state.animationSettings[animationIndex] = {
-        ...state.animationSettings[animationIndex],
+      nextSettings[animationIndex] = {
+        ...nextSettings[animationIndex],
         [key]: value,
       };
     } else {
-      state.animationSettings.push({
+      nextSettings.push({
         target,
         [key]: value,
       });
     }
+    state.animationSettings = nextSettings;
+    this._version++;
   }
 
   public removeAnimationSettingsByTarget(target: string) {
@@ -222,7 +323,8 @@ export class StageStateManager {
     const index = state.animationSettings.findIndex((a) => a.target === target);
     if (index >= 0) {
       const prev = state.animationSettings[index];
-      state.animationSettings.splice(index, 1);
+      const nextSettings = state.animationSettings.slice();
+      nextSettings.splice(index, 1);
 
       if (prev.exitAnimationName || prev.exitDuration !== undefined) {
         const prevTarget = `${target}-off`;
@@ -230,20 +332,23 @@ export class StageStateManager {
           ...prev,
           target: prevTarget,
         };
-        const prevIndex = state.animationSettings.findIndex((a) => a.target === prevTarget);
+        const prevIndex = nextSettings.findIndex((a) => a.target === prevTarget);
         if (prevIndex >= 0) {
-          state.animationSettings.splice(prevIndex, 1, prevSetting);
+          nextSettings.splice(prevIndex, 1, prevSetting);
         } else {
-          state.animationSettings.push(prevSetting);
+          nextSettings.push(prevSetting);
         }
       }
+      state.animationSettings = nextSettings;
+      this._version++;
     }
   }
 
   public removeAnimationSettingsByTargetOff(target: string) {
-    const index = this.calculationStageState.animationSettings.findIndex((a) => a.target === target);
-    if (index >= 0) {
-      this.calculationStageState.animationSettings.splice(index, 1);
+    const state = this.calculationStageState;
+    if (state.animationSettings.some((a) => a.target === target)) {
+      state.animationSettings = state.animationSettings.filter((a) => a.target !== target);
+      this._version++;
     }
   }
 
@@ -266,7 +371,8 @@ export class StageStateManager {
   }
 
   public removeAllPerform() {
-    this.calculationStageState.PerformList.splice(0, this.calculationStageState.PerformList.length);
+    this.calculationStageState.PerformList = [];
+    this._version++;
   }
 
   public removeAllPixiPerforms() {
@@ -279,26 +385,33 @@ export class StageStateManager {
     const state = this.calculationStageState;
     const currentFreeFigures = state.freeFigure;
     const index = currentFreeFigures.findIndex((figure) => figure.key === newFigure.key);
+    const normalized: IFreeFigure = {
+      key: newFigure.key,
+      name: newFigure.name,
+      basePosition: newFigure.basePosition,
+      ...(newFigure.left !== undefined ? { left: newFigure.left } : {}),
+      ...(newFigure.top !== undefined ? { top: newFigure.top } : {}),
+      ...(newFigure.fitMode !== undefined ? { fitMode: newFigure.fitMode } : {}),
+    };
+    const nextFreeFigures = currentFreeFigures.slice();
     if (index >= 0) {
-      if (newFigure.name === '') {
-        currentFreeFigures.splice(index, 1);
-        const figureAssociatedAnimationIndex = state.figureAssociatedAnimation.findIndex(
-          (a) => a.targetId === newFigure.key,
-        );
-        if (figureAssociatedAnimationIndex >= 0) {
-          state.figureAssociatedAnimation.splice(figureAssociatedAnimationIndex, 1);
-        }
+      if (normalized.name === '') {
+        nextFreeFigures.splice(index, 1);
+        state.freeFigure = nextFreeFigures;
+        state.figureAssociatedAnimation = state.figureAssociatedAnimation.filter((a) => a.targetId !== normalized.key);
       } else {
-        currentFreeFigures[index].basePosition = newFigure.basePosition;
-        currentFreeFigures[index].name = newFigure.name;
+        nextFreeFigures[index] = normalized;
+        state.freeFigure = nextFreeFigures;
       }
-    } else if (newFigure.name !== '') {
-      currentFreeFigures.push(newFigure);
+    } else if (normalized.name !== '') {
+      nextFreeFigures.push(normalized);
+      state.freeFigure = nextFreeFigures;
     }
+    this._version++;
   }
 
   public setCharacterFigureByKey(character: ICharacterFigure): void {
-    const current = (this.calculationStageState.characterFigures ??= []);
+    const current = this.calculationStageState.characterFigures ?? [];
     const next: ICharacterFigure = {
       key: character.key,
       name: character.name,
@@ -306,15 +419,20 @@ export class StageStateManager {
       ...(character.preset !== undefined ? { preset: character.preset } : {}),
       ...(character.components !== undefined ? { components: [...character.components] } : {}),
     };
-    const index = current.findIndex((entry) => entry.key === character.key);
-    if (index >= 0) current[index] = next;
-    else current.push(next);
+    const nextList = current.slice();
+    const index = nextList.findIndex((entry) => entry.key === character.key);
+    if (index >= 0) nextList[index] = next;
+    else nextList.push(next);
+    this.calculationStageState.characterFigures = nextList;
+    this._version++;
   }
 
   public removeCharacterFigureByKey(key: string): void {
-    const current = (this.calculationStageState.characterFigures ??= []);
-    const index = current.findIndex((entry) => entry.key === key);
-    if (index >= 0) current.splice(index, 1);
+    const current = this.calculationStageState.characterFigures ?? [];
+    if (current.some((entry) => entry.key === key)) {
+      this.calculationStageState.characterFigures = current.filter((entry) => entry.key !== key);
+      this._version++;
+    }
   }
 
   public clearStandardFigureSlotByKey(key: string): void {
@@ -377,19 +495,31 @@ export class StageStateManager {
   }
 
   public replaceUIlable(payload: [string, string]) {
-    this.calculationStageState.replacedUIlable[payload[0]] = payload[1];
+    this.calculationStageState.replacedUIlable = {
+      ...this.calculationStageState.replacedUIlable,
+      [payload[0]]: payload[1],
+    };
+    this._version++;
   }
 
   public setFigureMetaData(payload: [string, keyof IFigureMetadata, any, undefined | boolean]) {
+    const prevAll = this.calculationStageState.figureMetaData;
     if (payload[3]) {
-      if (this.calculationStageState.figureMetaData[payload[0]]) {
-        delete this.calculationStageState.figureMetaData[payload[0]];
+      if (prevAll[payload[0]]) {
+        const nextAll = { ...prevAll };
+        delete nextAll[payload[0]];
+        this.calculationStageState.figureMetaData = nextAll;
+        this._version++;
       }
     } else {
-      if (!this.calculationStageState.figureMetaData[payload[0]]) {
-        this.calculationStageState.figureMetaData[payload[0]] = {};
-      }
-      this.calculationStageState.figureMetaData[payload[0]][payload[1]] = payload[2];
+      this.calculationStageState.figureMetaData = {
+        ...prevAll,
+        [payload[0]]: {
+          ...(prevAll[payload[0]] ?? {}),
+          [payload[1]]: payload[2],
+        },
+      };
+      this._version++;
     }
   }
 
@@ -407,14 +537,19 @@ export class StageStateManager {
   }
 
   public commit(options: IStageCommitOptions = {}) {
+    if (this.transTransactionDepth > 0) {
+      this.pendingTransCommit = true;
+      return;
+    }
     const resolvedOptions: IResolvedStageCommitOptions = {
       syncPixiStage: options.syncPixiStage ?? true,
       applyPixiEffects: options.applyPixiEffects ?? true,
       notifyReact: options.notifyReact ?? true,
       skipAnimation: options.skipAnimation ?? false,
     };
-    this.viewStageState = cloneDeep(this.calculationStageState);
+    this.viewStageState = this.getLogicSnapshot();
     this.commitHandler?.(this.viewStageState, resolvedOptions);
+    WebGAL.pluginHost.emitStageCommit(this.viewStageState);
     if (resolvedOptions.notifyReact) {
       this.notify();
     }

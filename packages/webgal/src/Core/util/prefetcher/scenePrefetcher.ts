@@ -2,8 +2,7 @@
  * 场景预加载
  * @param sceneList 需要预加载的场景文件列表
  */
-import { sceneFetcher } from '../../controller/scene/sceneFetcher';
-import { sceneParser } from '../../parser/sceneParser';
+import { loadCompiledScene } from '../../controller/scene/sceneLoader';
 import { logger } from '@/Core/util/logger';
 
 import { WebGAL } from '@/Core/WebGAL';
@@ -33,10 +32,7 @@ const runScenePrefetchQueue = () => {
     queuedSceneUrlSet.delete(sceneUrl);
     try {
       logger.info(`现在预加载场景${sceneUrl}`);
-      const rawScene = await sceneFetcher(sceneUrl);
-      // 注意：这里只做深度 1。sceneParser 内部会触发 assetsPrefetcher，
-      // 并只预加载该子场景前 N 行资源（由 assetsPrefetcher 的 line gate 控制）。
-      sceneParser(rawScene, sceneUrl, sceneUrl);
+      await loadCompiledScene(sceneUrl, sceneUrl);
     } catch (e) {
       logger.error(`场景预加载失败：${sceneUrl}`, e);
       WebGAL.sceneManager.settledScenes.delete(sceneUrl);

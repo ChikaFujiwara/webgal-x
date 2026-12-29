@@ -101,6 +101,8 @@ export const Save: FC = () => {
         onMouseEnter={playSeEnter}
         key={'saveElement_' + i}
         className={styles.Save_Load_content_element}
+        data-slot-index={i}
+        data-empty={!saveData ? 'true' : undefined}
         style={{ animationDelay: `${animationIndex * 30}ms` }}
       >
         {saveElementContent}

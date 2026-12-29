@@ -1,33 +1,6 @@
 import { Texture } from 'pixi.js';
 import { installLive2dAssetCache } from './controller/stage/pixi/assets/live2dAssetCache';
-/** 眨眼参数，毫秒 */
-export interface BlinkParam {
-  blinkInterval: number; // 眨眼间隔
-  blinkIntervalRandom: number; // 眨眼间隔随机范围
-  closingDuration: number; // 闭眼
-  closedDuration: number; // 保持闭眼
-  openingDuration: number; // 睁眼
-}
-
-export const baseBlinkParam: BlinkParam = {
-  blinkInterval: 24 * 60 * 60 * 1000, // 24小时
-  blinkIntervalRandom: 1000,
-  closingDuration: 100,
-  closedDuration: 50,
-  openingDuration: 150,
-};
-
-export interface FocusParam {
-  x: number; // 焦点X位置
-  y: number; // 焦点Y位置
-  instant: boolean; // 是否瞬间切换焦点
-}
-
-export const baseFocusParam: FocusParam = {
-  x: 0,
-  y: 0,
-  instant: false,
-};
+export { baseBlinkParam, baseFocusParam, type BlinkParam, type FocusParam } from '@/Core/plugin/optionalServices';
 
 export class Live2DCore {
   public isAvailable = false;
@@ -70,8 +43,12 @@ export class Live2DCore {
   }
 
   public initLive2D() {
-    // @ts-expect-error live2dPromise is a global variable
-    return (window.live2dPromise as Promise<[boolean, boolean]>)
+    const live2dPromise = (window as unknown as { live2dPromise?: Promise<[boolean, boolean]> }).live2dPromise;
+    if (!live2dPromise) {
+      this.isAvailable = false;
+      return Promise.resolve();
+    }
+    return live2dPromise
       .then(async ([live2d2dAvailable, live2d4Available]) => {
         const _isAvailable = live2d2dAvailable && live2d4Available;
         if (!_isAvailable) {

@@ -14,6 +14,7 @@
         width: 100%;
         height: 100%;
         overflow: hidden;
+        overscroll-behavior-y: none;
       }
 
       .html-body__effect-background {
@@ -166,11 +167,20 @@
         const maxTouchPoints = navigator.maxTouchPoints || 0;
         const isIOSPhone = /iPhone|iPod/i.test(userAgent);
         const isIPad = /iPad/i.test(userAgent) || (/Mac/i.test(platform) && maxTouchPoints > 1);
+        const isAndroid = /Android/i.test(userAgent);
+        const isMobile =
+          isIOSPhone ||
+          isIPad ||
+          isAndroid ||
+          /Mobile|Tablet|HarmonyOS|OpenHarmony|Windows Phone|BlackBerry|webOS|Silk/i.test(userAgent) ||
+          Boolean(navigator.userAgentData?.mobile);
 
         window.__WEBGAL_DEVICE_INFO__ = {
           isIOS: isIOSPhone || isIPad,
           isIOSPhone,
           isIPad,
+          isAndroid,
+          isMobile,
         };
       })();
     </script>
@@ -190,13 +200,18 @@
           : {
               bottomInset: 0,
               resizeDelay: 0,
-              viewport: 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no',
+              viewport:
+                'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover',
               hideEffectBackground: false,
             };
         const root = document.querySelector('#root');
         const titleEnter = document.querySelector('.html-body__title-enter');
         const effectBackground = document.querySelector('.html-body__effect-background');
         let viewportMeta = document.querySelector('meta[name="viewport"]');
+        const safeAreaProbe = document.createElement('div');
+        safeAreaProbe.style.cssText =
+          'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);';
+        document.body.appendChild(safeAreaProbe);
 
         const ensureViewportMeta = () => {
           if (!viewportMeta) {
@@ -223,7 +238,6 @@
           let mw2os = targetHeight / 2 - layoutHeight / 2; // 竖屏时 x轴移动距离
           let transform = '';
           let effectBackgroundTransform = '';
-          const elements = [root, titleEnter];
           if (w > h) {
             if (effectBackground) {
               effectBackground.style.height = `100vh`;
@@ -266,14 +280,198 @@
               transform = `translate(${-mw}px, ${-mh}px) ` + `scale(${zoomWi},${zoomWi}) `;
             }
           }
-          if (effectBackground) {
-            effectBackground.style.transform = effectBackgroundTransform;
-          }
-          for (const element of elements) {
-            if (element) {
-              element.style.transform = transform;
+          const stageCfg = window.__WEBGAL_STAGE_CONFIG__ || {
+            stageWidth: targetWidth,
+            stageHeight: targetHeight,
+            pillarbox: 'blur',
+            portraitLayout: 'auto',
+          };
+          const stageW = Number(stageCfg.stageWidth) > 0 ? Number(stageCfg.stageWidth) : targetWidth;
+          const stageH = Number(stageCfg.stageHeight) > 0 ? Number(stageCfg.stageHeight) : targetHeight;
+          const stageAspect = stageW / stageH;
+          const portraitEnabled = stageCfg.portraitLayout !== 'off';
+          const isGameplay = document.body.classList.contains('wg-gameplay');
+          const isPortraitViewport = portraitEnabled && layoutHeight / Math.max(w, 1) >= 1.4;
+          const rootElStyle = document.documentElement.style;
+          const legacyScale =
+            w > h
+              ? w * (9 / 16) >= h
+                ? zoomH
+                : zoomW
+              : isIOS
+                ? w / targetWidth
+                : h * (9 / 16) >= w
+                  ? zoomH2
+                  : zoomW2;
+
+          let viewportInfo;
+          if (isPortraitViewport) {
+            const safeStyle = getComputedStyle(safeAreaProbe);
+            const safeTopCss = parseFloat(safeStyle.paddingTop) || 0;
+            const safeBottomCss = parseFloat(safeStyle.paddingBottom) || 0;
+            const L = 1440;
+            const s = w / L;
+            const Hlog = layoutHeight / s;
+            const padTop = Math.max(40, Math.round(safeTopCss / s) + 20);
+            const padBottom = Math.max(40, Math.round(safeBottomCss / s) + 20);
+            const panelH = 240;
+            const minDialogueH = 520;
+            const availStageH = Math.max(360, Hlog - padTop - padBottom - panelH - minDialogueH);
+            const idealStageH = Math.round(L / stageAspect);
+            let dispStageW = L;
+            let dispStageH = idealStageH;
+            let dispStageLeft = 0;
+            if (idealStageH > availStageH) {
+              dispStageH = Math.round(availStageH);
+              dispStageW = Math.min(L, Math.round(dispStageH * stageAspect));
+              dispStageLeft = Math.round((L - dispStageW) / 2);
             }
+            if (root) {
+              root.style.width = `${L}px`;
+              root.style.height = `${Hlog}px`;
+              root.style.transformOrigin = '0 0';
+              root.style.transform = `scale(${s})`;
+            }
+            if (titleEnter) {
+              titleEnter.style.width = `${L}px`;
+              titleEnter.style.height = `${Hlog}px`;
+              titleEnter.style.transformOrigin = '0 0';
+              titleEnter.style.transform = `scale(${s})`;
+            }
+            document.body.classList.add('wg-portrait');
+            document.body.classList.remove('wg-narrow-landscape');
+            rootElStyle.setProperty('--wg-root-scale', `${s}`);
+            rootElStyle.setProperty('--wg-root-w', `${L}px`);
+            rootElStyle.setProperty('--wg-root-h', `${Hlog}px`);
+            rootElStyle.setProperty('--wg-pad-top', `${padTop}px`);
+            rootElStyle.setProperty('--wg-pad-bottom', `${padBottom}px`);
+            rootElStyle.setProperty('--wg-panel-h', `${panelH}px`);
+            rootElStyle.setProperty('--wg-stage-w', `${dispStageW}px`);
+            rootElStyle.setProperty('--wg-stage-h', `${dispStageH}px`);
+            rootElStyle.setProperty('--wg-stage-left', `${dispStageLeft}px`);
+            rootElStyle.setProperty('--wg-stage-top', 'var(--wg-pad-top)');
+            rootElStyle.setProperty('--wg-portrait-panel-top-css', `${(padBottom + panelH) * s}px`);
+            if (effectBackground) {
+              effectBackground.style.height = `100vh`;
+              effectBackground.style.width = `100vw`;
+              effectBackground.style.transform = '';
+            }
+            viewportInfo = {
+              mode: 'portrait',
+              stageDisplayCssW: dispStageW * s,
+              stageDisplayCssH: dispStageH * s,
+              scale: s,
+            };
+          } else if (isGameplay) {
+            if (titleEnter) {
+              titleEnter.style.width = '';
+              titleEnter.style.height = '';
+              titleEnter.style.transformOrigin = '';
+              titleEnter.style.transform = transform;
+            }
+            document.body.classList.remove('wg-portrait');
+            if (!portraitEnabled && w < h) {
+              if (root) {
+                root.style.width = '';
+                root.style.height = '';
+                root.style.transformOrigin = '';
+                root.style.transform = transform;
+              }
+              const dispScale = Math.min(targetWidth / stageW, targetHeight / stageH);
+              const dispStageW = Math.round(stageW * dispScale);
+              const dispStageH = Math.round(stageH * dispScale);
+              const dispStageLeft = Math.round((targetWidth - dispStageW) / 2);
+              const dispStageTop = Math.round((targetHeight - dispStageH) / 2);
+              document.body.classList.remove('wg-narrow-landscape');
+              rootElStyle.setProperty('--wg-root-scale', `${legacyScale}`);
+              rootElStyle.setProperty('--wg-root-w', `${targetWidth}px`);
+              rootElStyle.setProperty('--wg-root-h', `${targetHeight}px`);
+              rootElStyle.setProperty('--wg-stage-w', `${dispStageW}px`);
+              rootElStyle.setProperty('--wg-stage-h', `${dispStageH}px`);
+              rootElStyle.setProperty('--wg-stage-left', `${dispStageLeft}px`);
+              rootElStyle.setProperty('--wg-stage-top', `${dispStageTop}px`);
+              if (effectBackground) {
+                effectBackground.style.transform = effectBackgroundTransform;
+              }
+              viewportInfo = {
+                mode: 'landscape',
+                stageDisplayCssW: dispStageW * legacyScale,
+                stageDisplayCssH: dispStageH * legacyScale,
+                scale: legacyScale,
+              };
+            } else {
+              const H_ref = 1440;
+              const W_game = Math.round(H_ref * stageAspect);
+              const W_dev = Math.round(H_ref * (w / Math.max(layoutHeight, 1)));
+              const W_root = Math.max(Math.max(1440, W_game), Math.min(Math.max(2560, W_game), W_dev));
+              const dispScale = Math.min(W_root / stageW, H_ref / stageH);
+              const dispStageW = Math.round(stageW * dispScale);
+              const dispStageH = Math.round(stageH * dispScale);
+              const dispStageLeft = Math.round((W_root - dispStageW) / 2);
+              const dispStageTop = Math.round((H_ref - dispStageH) / 2);
+              const s = Math.min(w / W_root, layoutHeight / H_ref);
+              const tx = (w - W_root * s) / 2;
+              const ty = (layoutHeight - H_ref * s) / 2;
+              if (root) {
+                root.style.width = `${W_root}px`;
+                root.style.height = `${H_ref}px`;
+                root.style.transformOrigin = '0 0';
+                root.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+              }
+              document.body.classList.toggle('wg-narrow-landscape', W_root < 2200);
+              rootElStyle.setProperty('--wg-root-scale', `${s}`);
+              rootElStyle.setProperty('--wg-root-w', `${W_root}px`);
+              rootElStyle.setProperty('--wg-root-h', `${H_ref}px`);
+              rootElStyle.setProperty('--wg-stage-w', `${dispStageW}px`);
+              rootElStyle.setProperty('--wg-stage-h', `${dispStageH}px`);
+              rootElStyle.setProperty('--wg-stage-left', `${dispStageLeft}px`);
+              rootElStyle.setProperty('--wg-stage-top', `${dispStageTop}px`);
+              if (effectBackground) {
+                effectBackground.style.height = `100vh`;
+                effectBackground.style.width = `100vw`;
+                effectBackground.style.transform = '';
+              }
+              viewportInfo = {
+                mode: 'landscape',
+                stageDisplayCssW: dispStageW * s,
+                stageDisplayCssH: dispStageH * s,
+                scale: s,
+              };
+            }
+          } else {
+            if (titleEnter) {
+              titleEnter.style.width = '';
+              titleEnter.style.height = '';
+              titleEnter.style.transformOrigin = '';
+              titleEnter.style.transform = transform;
+            }
+            if (root) {
+              root.style.width = '';
+              root.style.height = '';
+              root.style.transformOrigin = '';
+              root.style.transform = transform;
+            }
+            document.body.classList.remove('wg-portrait');
+            document.body.classList.remove('wg-narrow-landscape');
+            rootElStyle.setProperty('--wg-root-scale', `${legacyScale}`);
+            rootElStyle.setProperty('--wg-root-w', `${targetWidth}px`);
+            rootElStyle.setProperty('--wg-root-h', `${targetHeight}px`);
+            rootElStyle.setProperty('--wg-stage-w', `${targetWidth}px`);
+            rootElStyle.setProperty('--wg-stage-h', `${targetHeight}px`);
+            rootElStyle.setProperty('--wg-stage-left', '0px');
+            rootElStyle.setProperty('--wg-stage-top', '0px');
+            if (effectBackground) {
+              effectBackground.style.transform = effectBackgroundTransform;
+            }
+            viewportInfo = {
+              mode: 'menu',
+              stageDisplayCssW: targetWidth * legacyScale,
+              stageDisplayCssH: targetHeight * legacyScale,
+              scale: legacyScale,
+            };
           }
+          window.__WEBGAL_VIEWPORT__ = viewportInfo;
+          window.dispatchEvent(new CustomEvent('webgal-viewport-change', { detail: viewportInfo }));
         };
         let iosResizeTimer = null;
         const scheduleResize = () => {
@@ -306,6 +504,7 @@
         scheduleResize();
         window.onload = scheduleResize;
         window.onresize = scheduleResize;
+        document.addEventListener('webgal-layout-change', resize);
         // 监听键盘 F11 键按下事件，全屏时触发页面调整
         document.onkeydown = (e) => {
           if (e && e.key === 'F11') {
@@ -320,7 +519,7 @@
     <script>
       (() => {
         const isIOS = window.__WEBGAL_DEVICE_INFO__?.isIOS ?? false;
-        const localHostnames = ['localhost', '127.0.0.1', '::1'];
+        const localHostnames = ['localhost', '127.0.0.1', '::1', 'appassets.androidplatform.net'];
         const isLocalPreview = localHostnames.includes(window.location.hostname) || window.location.protocol === 'file:';
         const isElectron = Boolean(window.electronFuncs) || /Electron/i.test(navigator.userAgent || '');
         const shouldBypassServiceWorker = isIOS || isLocalPreview || isElectron;

@@ -4,7 +4,7 @@ import axios from 'axios';
 import { scss2cssinjsParser } from '@/Core/controller/customUI/scss2cssinjsParser';
 import { useValue } from '@/hooks/useValue';
 import { css, injectGlobal } from '@emotion/css';
-import { IWebGALStyleObj } from 'webgal-parser/build/types/styleParser';
+import type { IWebGALStyleObj } from '@/types/style';
 import { logger } from '@/Core/util/logger';
 import { useStageState } from '@/hooks/useStageState';
 

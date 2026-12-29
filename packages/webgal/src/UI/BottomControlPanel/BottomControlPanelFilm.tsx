@@ -26,6 +26,7 @@ export const BottomControlPanelFilm = () => {
       {stageState.enableFilm !== '' && (
         <>
           <div
+            id="wgBottomControlPanelFilm"
             className={styles.tag}
             onClick={() => {
               showPanel.set(!showPanel.value);
@@ -34,7 +35,7 @@ export const BottomControlPanelFilm = () => {
             <HamburgerButton theme="outline" size="32" fill="#fff" />
           </div>
           {showPanel.value && (
-            <div className={styles.container}>
+            <div id="wgBottomControlPanelFilmMenu" className={styles.container}>
               <span
                 className={styles.singleButton}
                 onClick={() => {

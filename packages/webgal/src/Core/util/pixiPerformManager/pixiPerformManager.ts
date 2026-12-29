@@ -14,6 +14,7 @@ export type ILayerGenerator = () => ILayerResult;
 export interface IResult {
   fg?: ILayerResult;
   bg?: ILayerResult;
+  cleanup?: () => void;
 }
 
 /**
@@ -22,13 +23,16 @@ export interface IResult {
 export interface IPerformDefinition {
   fg?: ILayerGenerator;
   bg?: ILayerGenerator;
+  custom?: () => IResult;
 }
 
 type IName = string | (() => string);
 
 type IPerformCallback = () => IResult;
+type IPrefixPerformCallback = (name: string) => IResult;
 
 const performs = new Map<string, IPerformCallback>();
+const prefixPerforms = new Map<string, IPrefixPerformCallback>();
 
 /**
  * 获取名称, 可能报空
@@ -66,7 +70,7 @@ export function registerPerform(name: IName, definition: IPerformDefinition): vo
     throw new Error('Cannot register a perform without a valid name.');
   }
 
-  const { fg: fgGenerator, bg: bgGenerator } = definition;
+  const { fg: fgGenerator, bg: bgGenerator, custom: customGenerator } = definition;
 
   if (typeof fgGenerator !== 'undefined' && typeof fgGenerator !== 'function') {
     throw new Error(`"fg" property for perform "${effectKey}" must be a function or undefined.`);
@@ -74,12 +78,20 @@ export function registerPerform(name: IName, definition: IPerformDefinition): vo
   if (typeof bgGenerator !== 'undefined' && typeof bgGenerator !== 'function') {
     throw new Error(`"bg" property for perform "${effectKey}" must be a function or undefined.`);
   }
+  if (typeof customGenerator !== 'undefined' && typeof customGenerator !== 'function') {
+    throw new Error(`"custom" property for perform "${effectKey}" must be a function or undefined.`);
+  }
 
-  if (!fgGenerator && !bgGenerator) {
-    throw new Error(`Perform definition for "${effectKey}" must have at least an 'fg' or 'bg' generator function.`);
+  if (!fgGenerator && !bgGenerator && !customGenerator) {
+    throw new Error(
+      `Perform definition for "${effectKey}" must have at least an 'fg', 'bg', or 'custom' generator function.`,
+    );
   }
 
   const internalCallback: IPerformCallback = (): IResult => {
+    if (customGenerator) {
+      return customGenerator();
+    }
     let fgResult: ILayerResult | undefined;
     let bgResult: ILayerResult | undefined;
 
@@ -114,22 +126,39 @@ export function registerPerform(name: IName, definition: IPerformDefinition): vo
 }
 
 /**
+ * 注册前缀匹配特效（如 fx:<name>）
+ */
+export function registerPrefixPerform(prefix: string, callback: IPrefixPerformCallback): void {
+  if (!prefix) {
+    throw new Error('Cannot register a prefix perform without a valid prefix.');
+  }
+  prefixPerforms.set(prefix, callback);
+}
+
+/**
  * 调用特效
  * @param name 特效名
  * @returns {IResult}
  */
 export function call(name: IName): IResult {
-  const callback = performs.get(getKey(name));
-
-  if (!callback || typeof callback !== 'function') {
-    const nameStr = typeof name === 'function' ? getKey(name) : name;
-    const errorMsg = `Can't call the perform named "${nameStr}". It might not be registered or was unregistered.`;
-    logger.error(errorMsg);
-    throw new Error(
-      `Perform "${nameStr}" does not have a valid callback. Available performs: ${getPerforms().join(', ')}`,
-    );
+  const key = getKey(name);
+  const callback = performs.get(key);
+  if (callback && typeof callback === 'function') {
+    return callback();
   }
-  return callback();
+
+  for (const [prefix, prefixCallback] of prefixPerforms.entries()) {
+    if (key.startsWith(prefix)) {
+      return prefixCallback(key);
+    }
+  }
+
+  const nameStr = typeof name === 'function' ? key : name;
+  const errorMsg = `Can't call the perform named "${nameStr}". It might not be registered or was unregistered.`;
+  logger.error(errorMsg);
+  throw new Error(
+    `Perform "${nameStr}" does not have a valid callback. Available performs: ${getPerforms().join(', ')}`,
+  );
 }
 
 /**

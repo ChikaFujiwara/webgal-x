@@ -28,6 +28,7 @@ const initState: IGuiState = {
   titleBgm: '',
   logoImage: [],
   showExtra: false,
+  isInReplayMode: false,
   showGlobalDialog: false,
   showPanicOverlay: false,
   isEnterGame: false,

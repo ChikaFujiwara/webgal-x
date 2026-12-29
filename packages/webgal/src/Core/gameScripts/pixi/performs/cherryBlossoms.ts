@@ -28,8 +28,12 @@ const pixiCherryBlossoms = (
   const effectsContainer =
     containerType === 'foreground' ? pixiStage.foregroundEffectsContainer : pixiStage.backgroundEffectsContainer;
 
-  const screenWidth = SCREEN_CONSTANTS.width;
-  const screenHeight = SCREEN_CONSTANTS.height;
+  const screenWidth = pixiStage.stageWidth;
+  const screenHeight = pixiStage.stageHeight;
+  const resRatio = screenHeight / SCREEN_CONSTANTS.height;
+  const scaledSize = scale * resRatio;
+  const scaledSpeed = speed * resRatio;
+  const scaledHorizontal = horizontal * resRatio;
 
   const container = new PIXI.Container();
 
@@ -73,8 +77,8 @@ const pixiCherryBlossoms = (
     sakura.x = Math.random() * stageWidth;
     sakura.y = Math.random() * stageHeight;
     sakura.rotation = Math.random() * Math.PI * 2;
-    sakura.scale.set(Math.cos(scalePhase) * scale, Math.sin(scalePhase) * scale);
-    sakura.speed = (randRange(0.5, 2.0) + randRange(0.1, 1)) * speed;
+    sakura.scale.set(Math.cos(scalePhase) * scaledSize, Math.sin(scalePhase) * scaledSize);
+    sakura.speed = (randRange(0.5, 2.0) + randRange(0.1, 1)) * scaledSpeed;
     sakura.rotationSpeed = Math.random() * 0.015 * (Math.random() < 0.5 ? 1 : -1);
     sakura.positionPhase = Math.random() * Math.PI * 2;
     sakura.scalePhase = scalePhase;
@@ -87,17 +91,17 @@ const pixiCherryBlossoms = (
     const currentTime = Date.now() / 1000;
 
     for (const sakura of sakuras) {
-      const horizontalMovement = Math.sin(currentTime + sakura.positionPhase) * horizontal;
+      const horizontalMovement = Math.sin(currentTime + sakura.positionPhase) * scaledHorizontal;
       sakura.x += horizontalMovement * delta;
       sakura.y += sakura.speed * delta;
       sakura.rotation += sakura.rotationSpeed * delta;
 
-      const newScaleX = Math.cos(currentTime + sakura.scalePhase) * scale;
-      const newScaleY = Math.sin(currentTime + sakura.scalePhase) * scale;
+      const newScaleX = Math.cos(currentTime + sakura.scalePhase) * scaledSize;
+      const newScaleY = Math.sin(currentTime + sakura.scalePhase) * scaledSize;
       sakura.scale.set(newScaleX, newScaleY);
 
-      const actualSpriteWidth = Math.abs(sakura.width * scale);
-      const actualSpriteHeight = Math.abs(sakura.height * scale);
+      const actualSpriteWidth = Math.abs(sakura.width * scaledSize);
+      const actualSpriteHeight = Math.abs(sakura.height * scaledSize);
 
       if (sakura.x + actualSpriteWidth / 2 < -stageWidth) {
         sakura.x = stageWidth + actualSpriteWidth / 2;
@@ -107,11 +111,11 @@ const pixiCherryBlossoms = (
 
       if (sakura.y - actualSpriteHeight / 2 > stageHeight) {
         sakura.x = Math.random() * stageWidth;
-        sakura.y = -Math.random() * 50 - actualSpriteHeight;
+        sakura.y = -Math.random() * 50 * resRatio - actualSpriteHeight;
 
         sakura.positionPhase = Math.random() * Math.PI * 2;
         sakura.scalePhase = Math.random() * Math.PI * 2;
-        sakura.speed = (randRange(0.5, 2.0) + randRange(0.1, 1)) * speed;
+        sakura.speed = (randRange(0.5, 2.0) + randRange(0.1, 1)) * scaledSpeed;
         sakura.rotationSpeed = Math.random() * 0.015 * (Math.random() < 0.5 ? 1 : -1);
       }
     }

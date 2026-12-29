@@ -36,8 +36,31 @@ export const setTransform = (sentence: ISentence): IPerform => {
 
   if (!parallel) WebGAL.gameplay.performController.unmountPerform(performInitName, true);
 
-  const frame = parseSetTransformFrame(animationString);
+  const argDx = getNumberArgByKey(sentence, 'dx');
+  const argDy = getNumberArgByKey(sentence, 'dy');
+  const argDScaleX = getNumberArgByKey(sentence, 'dScaleX');
+  const argDScaleY = getNumberArgByKey(sentence, 'dScaleY');
+  const hasRel = argDx !== null || argDy !== null || argDScaleX !== null || argDScaleY !== null;
+  const parsedFrame = parseSetTransformFrame(animationString);
+  const frame: AnimationFrame | null = parsedFrame ?? (hasRel ? { duration, ease } : null);
   if (frame) {
+    if (hasRel) {
+      const queried = target === 'bg-main' ? WebGAL.stageQuery.bg() : WebGAL.stageQuery.figure(target);
+      const basePos = frame.position ?? { x: queried?.x ?? 0, y: queried?.y ?? 0 };
+      const baseScale = frame.scale ?? { x: queried?.scaleX ?? 1, y: queried?.scaleY ?? 1 };
+      if (argDx !== null || argDy !== null) {
+        frame.position = {
+          x: (basePos.x ?? 0) + (argDx ?? 0),
+          y: (basePos.y ?? 0) + (argDy ?? 0),
+        };
+      }
+      if (argDScaleX !== null || argDScaleY !== null) {
+        frame.scale = {
+          x: (baseScale.x ?? 1) + (argDScaleX ?? 0),
+          y: (baseScale.y ?? 1) + (argDScaleY ?? 0),
+        };
+      }
+    }
     animationObj = generateTransformAnimationObj(target, frame, duration, ease, writeFullEffect);
   } else {
     animationObj = [];

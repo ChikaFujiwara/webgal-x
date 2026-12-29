@@ -13,6 +13,7 @@ export class Gameplay {
   public pixiStage: PixiStage | null = null;
   public performController = new PerformController();
   public isFastPreview = false;
+  public suppressPanicUntil = 0;
 
   /* 有图标状态需求 */
   private _isAuto = false;

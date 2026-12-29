@@ -1,17 +1,19 @@
 /**
- * 当前的backlog
+ * Backlog manager using structural-sharing immutable logic snapshots,
+ * stable persistence anchors (`checkpointId` / `sayOrdinal`), and plugin state slices.
+ * `temp` variables are strictly excluded.
  */
 import { IStageState } from '@/Core/Modules/stage/stageInterface';
 import { ISaveScene } from '@/store/userDataInterface';
-import cloneDeep from 'lodash/cloneDeep';
-
 import { SYSTEM_CONFIG } from '@/config';
 import { SceneManager } from '@/Core/Modules/scene';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
+import { WebGAL } from '@/Core/WebGAL';
 
 export interface IBacklogItem {
   currentStageState: IStageState;
   saveScene: ISaveScene;
+  pluginStates?: Record<string, unknown>;
 }
 
 export class BacklogManager {
@@ -29,36 +31,53 @@ export class BacklogManager {
   }
 
   public makeBacklogEmpty() {
-    this.backlog.splice(0, this.backlog.length); // 清空backlog
+    this.backlog.splice(0, this.backlog.length);
   }
+
   public insertBacklogItem(item: IBacklogItem) {
     this.backlog.push(item);
   }
+
   public saveCurrentStateToBacklog() {
-    // 存一下 Backlog
-    const currentStageState = stageStateManager.getCalculationStageState();
-    const stageStateToBacklog = cloneDeep(currentStageState);
-    stageStateToBacklog.PerformList.forEach((ele) => {
-      ele.script.args.forEach((argelement) => {
-        if (argelement.key === 'concat') {
-          argelement.value = false;
-          ele.script.content = stageStateToBacklog.showText;
-        }
-      });
+    // Structural-sharing snapshot — avoids full cloneDeep per dialog line
+    const snapshot = stageStateManager.getLogicSnapshot();
+    const sanitizedPerformList = snapshot.PerformList.map((ele) => {
+      const hasConcat = ele.script.args.some((a) => a.key === 'concat');
+      if (!hasConcat) return ele;
+      return {
+        ...ele,
+        script: {
+          ...ele.script,
+          content: snapshot.showText,
+          args: ele.script.args.map((a) => (a.key === 'concat' ? { ...a, value: false } : a)),
+        },
+      };
     });
+    const stageStateToBacklog: IStageState = {
+      ...snapshot,
+      PerformList: sanitizedPerformList,
+    };
+
+    const anchor = WebGAL.vm.getCurrentAnchor() ?? undefined;
+    const pluginStates = WebGAL.pluginHost.serializeSlices();
+
     const backlogElement: IBacklogItem = {
       currentStageState: stageStateToBacklog,
       saveScene: {
-        currentSentenceId: this.sceneManager.sceneData.currentSentenceId, // 当前语句ID
-        sceneStack: cloneDeep(this.sceneManager.sceneData.sceneStack), // 场景栈
-        sceneName: this.sceneManager.sceneData.currentScene.sceneName, // 场景名称
-        sceneUrl: this.sceneManager.sceneData.currentScene.sceneUrl, // 场景url
-        currentLocals: cloneDeep(this.sceneManager.sceneData.currentLocals), // 当前帧的局部变量
+        currentSentenceId: this.sceneManager.sceneData.currentSentenceId,
+        sceneStack: this.sceneManager.sceneData.sceneStack.map((entry) => ({
+          ...entry,
+          ...(entry.locals ? { locals: { ...entry.locals } } : {}),
+        })),
+        sceneName: this.sceneManager.sceneData.currentScene.sceneName,
+        sceneUrl: this.sceneManager.sceneData.currentScene.sceneUrl,
+        currentLocals: { ...this.sceneManager.sceneData.currentLocals },
+        ...(anchor ? { anchor } : {}),
       },
+      ...(Object.keys(pluginStates).length > 0 ? { pluginStates } : {}),
     };
     this.getBacklog().push(backlogElement);
 
-    // 清除超出长度的部分
     while (this.getBacklog().length > SYSTEM_CONFIG.backlog_size) {
       this.getBacklog().shift();
     }

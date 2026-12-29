@@ -19,9 +19,12 @@ export const resetStage = (resetBacklog: boolean, resetSceneAndVar = true, optio
   // 清空sceneData，并重新获取
   if (resetSceneAndVar) {
     WebGAL.sceneManager.resetScene();
+    WebGAL.vm.reset();
+    WebGAL.pluginHost.resetSlices();
   }
 
   // 清空所有演出和timeOut
+  WebGAL.gameplay.pixiStage?.clearStageTransitionSnapshot();
   WebGAL.gameplay.pixiStage?.removeAllAnimations();
   clearProgressPrefetch();
   stopFast();

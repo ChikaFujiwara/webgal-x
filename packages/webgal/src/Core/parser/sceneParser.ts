@@ -1,104 +1,82 @@
-import { assetSetter } from '@/Core/util/gameAssetsAccess/assetSetter';
-import { assetsPrefetcher } from '@/Core/util/prefetcher/assetsPrefetcher';
-import SceneParser from 'webgal-parser';
-import { commandType, IScene } from '../controller/scene/sceneInterface';
-import { logger } from '../util/logger';
-import { bgm } from '@/Core/gameScripts/bgm';
-import { callSceneScript } from '@/Core/gameScripts/callSceneScript';
-import { changeBg } from '@/Core/gameScripts/changeBg';
-import { changeFigure } from '@/Core/gameScripts/changeFigure';
-import { changeFigureDiff } from '@/Core/gameScripts/changeFigureDiff';
-import { character } from '@/Core/gameScripts/character';
-import { changeSceneScript } from '@/Core/gameScripts/changeSceneScript';
-import { choose } from '@/Core/gameScripts/choose';
-import { comment } from '@/Core/gameScripts/comment';
-import { filmMode } from '@/Core/gameScripts/filmMode';
-import { getUserInput } from '@/Core/gameScripts/getUserInput';
-import { intro } from '@/Core/gameScripts/intro';
-import { label } from '@/Core/gameScripts/label';
-import { miniAvatar } from '@/Core/gameScripts/miniAvatar';
-import { pixi } from '@/Core/gameScripts/pixi';
-import { playEffect } from '@/Core/gameScripts/playEffect';
-import { playVideo } from '@/Core/gameScripts/playVideo';
-import { setAnimation } from '@/Core/gameScripts/setAnimation';
-import { setComplexAnimation } from '@/Core/gameScripts/setComplexAnimation';
-import { setFilter } from '@/Core/gameScripts/setFilter';
-import { setTempAnimation } from '@/Core/gameScripts/setTempAnimation';
-import { setTextbox } from '@/Core/gameScripts/setTextbox';
-import { setTransform } from '@/Core/gameScripts/setTransform';
-import { setTransition } from '@/Core/gameScripts/setTransition';
-import { unlockBgm } from '@/Core/gameScripts/unlockBgm';
-import { unlockCg } from '@/Core/gameScripts/unlockCg';
-import { callSteam } from '@/Core/gameScripts/callSteam';
-import { returnScript } from '@/Core/gameScripts/returnScript';
-import { end } from '../gameScripts/end';
-import { jumpLabel } from '../gameScripts/jumpLabel';
-import { pixiInit } from '../gameScripts/pixi/pixiInit';
-import { say } from '../gameScripts/say';
-import { setVar } from '../gameScripts/setVar';
-import { showVars } from '../gameScripts/showVars';
-import { defineScripts, IConfigInterface, ScriptConfig, ScriptFunction, scriptRegistry } from './utils';
-import { applyStyle } from '@/Core/gameScripts/applyStyle';
-import { wait } from '@/Core/gameScripts/wait';
-
-export const SCRIPT_TAG_MAP = defineScripts({
-  say: ScriptConfig(commandType.say, say),
-  changeBg: ScriptConfig(commandType.changeBg, changeBg),
-  changeFigure: ScriptConfig(commandType.changeFigure, changeFigure),
-  changeFigureDiff: ScriptConfig(commandType.changeFigureDiff, changeFigureDiff),
-  character: ScriptConfig(commandType.character, character),
-  bgm: ScriptConfig(commandType.bgm, bgm, { next: true }),
-  playVideo: ScriptConfig(commandType.video, playVideo),
-  pixiPerform: ScriptConfig(commandType.pixi, pixi, { next: true }),
-  pixiInit: ScriptConfig(commandType.pixiInit, pixiInit, { next: true }),
-  intro: ScriptConfig(commandType.intro, intro),
-  miniAvatar: ScriptConfig(commandType.miniAvatar, miniAvatar, { next: true }),
-  changeScene: ScriptConfig(commandType.changeScene, changeSceneScript),
-  choose: ScriptConfig(commandType.choose, choose),
-  end: ScriptConfig(commandType.end, end),
-  setComplexAnimation: ScriptConfig(commandType.setComplexAnimation, setComplexAnimation),
-  setFilter: ScriptConfig(commandType.setFilter, setFilter),
-  label: ScriptConfig(commandType.label, label, { next: true }),
-  jumpLabel: ScriptConfig(commandType.jumpLabel, jumpLabel),
-  // chooseLabel: ScriptConfig(commandType.chooseLabel, undefined),
-  setVar: ScriptConfig(commandType.setVar, setVar, { next: true }),
-  // if: ScriptConfig(commandType.if, undefined, { next: true }),
-  callScene: ScriptConfig(commandType.callScene, callSceneScript),
-  showVars: ScriptConfig(commandType.showVars, showVars),
-  unlockCg: ScriptConfig(commandType.unlockCg, unlockCg, { next: true }),
-  unlockBgm: ScriptConfig(commandType.unlockBgm, unlockBgm, { next: true }),
-  filmMode: ScriptConfig(commandType.filmMode, filmMode, { next: true }),
-  setTextbox: ScriptConfig(commandType.setTextbox, setTextbox),
-  setAnimation: ScriptConfig(commandType.setAnimation, setAnimation),
-  playEffect: ScriptConfig(commandType.playEffect, playEffect, { next: true }),
-  setTempAnimation: ScriptConfig(commandType.setTempAnimation, setTempAnimation),
-  __commment: ScriptConfig(commandType.comment, comment, { next: true }),
-  setTransform: ScriptConfig(commandType.setTransform, setTransform),
-  setTransition: ScriptConfig(commandType.setTransition, setTransition, { next: true }),
-  getUserInput: ScriptConfig(commandType.getUserInput, getUserInput),
-  applyStyle: ScriptConfig(commandType.applyStyle, applyStyle, { next: true }),
-  wait: ScriptConfig(commandType.wait, wait),
-  callSteam: ScriptConfig(commandType.callSteam, callSteam, { next: true }),
-  return: ScriptConfig(commandType.return, returnScript),
-});
-
-export const SCRIPT_CONFIG: IConfigInterface[] = Object.values(SCRIPT_TAG_MAP);
-
-export const ADD_NEXT_ARG_LIST = SCRIPT_CONFIG.filter((config) => config.next).map((config) => config.scriptType);
-
 /**
- * 场景解析器
- * @param rawScene 原始场景
- * @param sceneName 场景名称
- * @param sceneUrl 场景url
- * @return {IScene} 解析后的场景
+ * Compatibility façade preserving `SCRIPT_TAG_MAP` / `scriptRegistry` exports
+ * WITHOUT statically importing `webgal-parser`.
+ * Runtime raw-text parsing delegates to `@webgal/plugin-runtime-parser` if registered.
  */
-export const WebgalParser = new SceneParser(assetsPrefetcher, assetSetter, ADD_NEXT_ARG_LIST, SCRIPT_CONFIG);
+import { IScene } from '../controller/scene/sceneInterface';
+import { logger } from '../util/logger';
+import { WebGAL } from '@/Core/WebGAL';
+import {
+  ADD_NEXT_ARG_LIST,
+  getCommandHandlerByName,
+  getCommandTypeByName,
+  SCRIPT_CONFIG,
+  SCRIPT_TAG_MAP,
+  scriptRegistry,
+  type ScriptFunction,
+} from './commandRegistry';
 
 export const sceneParser = (rawScene: string, sceneName: string, sceneUrl: string): IScene => {
-  const parsedScene = WebgalParser.parse(rawScene, sceneName, sceneUrl);
+  const provider = WebGAL.pluginHost.getRuntimeParser();
+  if (!provider) {
+    logger.warn(
+      `sceneParser('${sceneName}') called in pure AOT mode without @webgal/plugin-runtime-parser plugin installed`,
+    );
+    return {
+      sceneName,
+      sceneUrl,
+      sentenceList: [],
+      assetsList: [],
+      subSceneList: [],
+    };
+  }
+  const parsedScene = provider.parseScene(rawScene, sceneName, sceneUrl) as IScene;
+  if (sceneUrl && !sceneUrl.startsWith('macro://')) {
+    WebGAL.sceneManager.cacheScene(parsedScene);
+    WebGAL.macroManager.registerFromScene(parsedScene, false);
+  }
   logger.info(`解析场景：${sceneName}，数据为：`, parsedScene);
   return parsedScene;
 };
 
-export { scriptRegistry, type ScriptFunction };
+export const WebgalParser = {
+  parse(rawScene: string, sceneName: string, sceneUrl: string): IScene {
+    return sceneParser(rawScene, sceneName, sceneUrl);
+  },
+  parseConfig(rawConfig: string) {
+    const provider = WebGAL.pluginHost.getRuntimeParser();
+    if (provider?.parseConfig) {
+      return provider.parseConfig(rawConfig);
+    }
+    return parseConfigLightweight(rawConfig);
+  },
+};
+
+export function parseConfigLightweight(configText: string) {
+  return configText
+    .replaceAll('\r', '')
+    .split('\n')
+    .map((line) => {
+      const noComment = line.split(';')[0] ?? '';
+      const colonMatch = /\s*:\s*/.exec(noComment);
+      if (!colonMatch) return { command: '', args: [] as string[], options: [] as Array<{ key: string; value: string | number | boolean }> };
+      const command = noComment.slice(0, colonMatch.index).trim();
+      const rest = noComment.slice(colonMatch.index + colonMatch[0].length);
+      const args = rest
+        .split('|')
+        .map((e) => e.trim())
+        .filter((e) => e !== '');
+      return { command, args, options: [] as Array<{ key: string; value: string | number | boolean }> };
+    })
+    .filter((item) => item.command !== '');
+}
+
+export {
+  ADD_NEXT_ARG_LIST,
+  getCommandHandlerByName,
+  getCommandTypeByName,
+  SCRIPT_CONFIG,
+  SCRIPT_TAG_MAP,
+  scriptRegistry,
+  type ScriptFunction,
+};

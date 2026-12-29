@@ -14,10 +14,11 @@ $height: 330px;
 
 .TextBox_Container {
   position: absolute;
-  z-index: 6;
+  z-index: 7;
   bottom: 0;
   width: 100%;
   animation: showSoftly 0.7s ease-out forwards;
+  pointer-events: none;
 }
 
 .TextBox_main {
@@ -39,6 +40,10 @@ $height: 330px;
   align-items: flex-start;
   letter-spacing: 0.2em;
   transition: left 0.33s;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .TextBox_main_miniavatarOff {
@@ -48,6 +53,7 @@ $height: 330px;
 .TextBox_Background {
   z-index: 2;
   background: linear-gradient(rgba(245, 247, 250, 1) 0%, rgba(189, 198, 222, 1) 100%);
+  pointer-events: none;
 }
 
 @keyframes showSoftly {
@@ -186,6 +192,10 @@ $height: 330px;
   left: -250px;
   border-radius: 100% 0 0 100%;
   overflow: hidden;
+
+  &:empty {
+    display: none;
+  }
 }
 
 .miniAvatarImg {
@@ -232,7 +242,21 @@ $height: 330px;
 
 .text {
   //line-height: 2em;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 100%;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+:global([data-wg-text-scroll="true"]) {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  pointer-events: auto;
 }
 
 .readText {
@@ -246,4 +270,97 @@ $height: 330px;
 }
 
 .readTextInner {
+}
+
+.inlineLink {
+  cursor: pointer;
+}
+
+:global(#textBoxMain [data-wg-link]) {
+  cursor: pointer;
+}
+
+:global(#textBoxMain [data-wg-link] [class*="zhanwei"] > .__enhanced_text) {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  text-decoration: none !important;
+}
+
+:global(#textBoxMain [data-wg-link] [data-wg-text-layer="outer"]) {
+  background-image: none !important;
+  background-clip: border-box !important;
+  -webkit-background-clip: border-box !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.92);
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.18em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 3px rgba(0, 0, 0, 0.88) !important;
+  transition: color 0.14s ease, text-shadow 0.14s ease, text-decoration-thickness 0.14s ease;
+}
+
+:global(#textBoxMain [data-wg-link].wg-inline-link-hover [data-wg-text-layer="outer"]) {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  text-decoration-thickness: 0.11em;
+  text-shadow: 0 0 12px rgba(255, 255, 255, 0.85), 0 2px 6px rgba(0, 0, 0, 0.95) !important;
+}
+
+/* NVL 全屏独白模式：铺满舞台背景上方，支持多段自然排列与纵向滚动 */
+:global(body:not(.wg-portrait) [data-wg-textbox-mode="nvl"]) {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 7;
+}
+
+:global(body:not(.wg-portrait) [data-wg-textbox-mode="nvl"] > div:first-child) {
+  inset: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  min-height: 100% !important;
+  max-height: 100% !important;
+  background: rgba(6, 8, 14, 0.56) !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+  opacity: 1 !important;
+}
+
+:global(body:not(.wg-portrait) [data-wg-textbox-mode="nvl"] > #textBoxMain) {
+  inset: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  min-height: 100% !important;
+  max-height: 100% !important;
+  justify-content: flex-start !important;
+  align-items: flex-start !important;
+  padding: 9% 14% 7% 14% !important;
+  box-sizing: border-box !important;
+}
+
+:global(body:not(.wg-portrait) [data-wg-textbox-mode="nvl"] > #textBoxMain > div[style*="font-size"]) {
+  max-height: 100% !important;
+  height: auto !important;
+  width: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  line-height: 1.75 !important;
+}
+
+:global([data-wg-textbox-mode="nvl"] #textBoxMain > div[style*="font-size"] > div) {
+  margin-bottom: 0.45em;
+}
+
+:global(body.wg-portrait [data-wg-textbox-mode="nvl"] > div:first-child) {
+  background: rgba(6, 8, 14, 0.92) !important;
+}
+
+:global(body.wg-portrait [data-wg-textbox-mode="nvl"] #textBoxMain) {
+  padding: 44px 56px 36px !important;
 }

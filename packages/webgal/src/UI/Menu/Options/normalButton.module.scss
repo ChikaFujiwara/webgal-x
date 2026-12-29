@@ -21,3 +21,24 @@
   color: rgba(81, 110, 65, 0.9);
   font-weight: bold;
 }
+
+:global(body.wg-portrait) {
+  .NormalButton {
+    font-size: 42px;
+    padding: 20px 28px;
+    margin: 0;
+    border-radius: 14px;
+    flex: 1 1 auto;
+    min-width: 220px;
+    text-align: center;
+    border: 2px solid rgba(81, 110, 65, 0.18);
+    background-color: rgba(81, 110, 65, 0.06);
+    color: #4f634c;
+  }
+
+  .NormalButtonChecked {
+    border-color: rgba(34, 125, 81, 0.85);
+    background-color: rgba(34, 125, 81, 0.16);
+    color: #1f6b45;
+  }
+}

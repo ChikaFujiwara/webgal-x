@@ -2,6 +2,7 @@ import { IGameVar, IStageState } from '@/Core/Modules/stage/stageInterface';
 import { language } from '@/config/language';
 import { IBacklogItem } from '@/Core/Modules/backlog';
 import { ISceneEntry } from '@/Core/Modules/scene';
+import type { IPersistAnchor } from '@webgal/compiler/ir';
 
 /**
  * 播放速度的枚举类型
@@ -54,11 +55,12 @@ export interface IOptionData {
  * @interface ISaveScene
  */
 export interface ISaveScene {
-  currentSentenceId: number; // 当前语句ID
+  currentSentenceId: number; // 当前语句ID（向后兼容旧存档）
   sceneStack: Array<ISceneEntry>; // 场景栈
   sceneName: string; // 场景名称
   sceneUrl: string; // 场景url
   currentLocals?: IGameVar; // 当前帧的局部变量，旧存档没有此字段
+  anchor?: IPersistAnchor; // 稳定持久化锚点（sceneId + label + sayOrdinal / checkpointId）
 }
 
 /**
@@ -71,6 +73,7 @@ export interface ISaveData {
   saveTime: string; // 保存时间
   sceneData: ISaveScene; // 场景数据
   previewImage: string;
+  pluginStates?: Record<string, unknown>; // 插件可序列化状态切片
 }
 
 export interface IAppreciationAsset {

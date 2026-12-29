@@ -1,16 +1,15 @@
 import {
   getFigureBaseX,
   IFigureAssociatedAnimation,
+  IFigureLayoutOptions,
   IFigureMetadata,
   IFigurePosition,
   ITransform,
 } from '@/Core/Modules/stage/stageInterface';
-import { Live2D } from '@/Core/WebGAL';
-import { baseBlinkParam, baseFocusParam, BlinkParam, FocusParam } from '@/Core/live2DCore';
+import { baseBlinkParam, baseFocusParam, BlinkParam, FocusParam } from '@/Core/plugin/optionalServices';
 import { isIOS } from '@/Core/initializeScript';
 import { WebGALPixiContainer } from '@/Core/controller/stage/pixi/WebGALPixiContainer';
 import { addCharacterFigureImpl, updateCharacterFigureImpl } from '@/Core/controller/stage/pixi/characterFigure';
-import { addSpineBgImpl, addSpineFigureImpl } from '@/Core/controller/stage/pixi/spine';
 import { SCREEN_CONSTANTS } from '@/Core/util/constants';
 import { logger } from '@/Core/util/logger';
 import { v4 as uuid } from 'uuid';
@@ -25,6 +24,13 @@ import { ResourceRequest } from './assets/resourceTypes';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
 import { queryStageObjectReferenceBox, type QueryTargetReferenceBoxResult } from './referenceBox';
 import { assignPixiTransform } from './stageEffectTransform';
+import { applyFigureLayout } from './figureLayout';
+import { clearStageBackdrop, setStageBackdropMode, updateStageBackdropFromSource } from './stageBackdrop';
+import { getStageLayoutConfig, type StagePillarboxMode } from '@/Core/util/stageLayout';
+import * as popmotion from 'popmotion';
+import { MaskTransitionFilter } from './shaders/MaskTransitionFilter';
+import { resolveMaskEasing, resolveMaskUrl } from './animations/maskTransition';
+import { WebGAL } from '@/Core/WebGAL';
 
 export interface IAnimationObject {
   setStartState: Function;
@@ -106,18 +112,35 @@ export default class PixiStage {
   public figureObjects = this.createReactiveList<IStageObject>([]);
   public stageWidth = SCREEN_CONSTANTS.width;
   public stageHeight = SCREEN_CONSTANTS.height;
+  public pillarboxMode: StagePillarboxMode = 'blur';
   public readonly assets = new AssetManager();
   public readonly backgroundContainer: PIXI.Container;
   public backgroundObjects = this.createReactiveList<IStageObject>([]);
   public mainStageObject: IStageObject;
+  private rendererResolution = 1;
+  private lastBgSource: CanvasImageSource | null = null;
+  private lastBgDurationMs = 0;
+  private readonly viewportChangeListener: (ev: Event) => void;
   /**
    * 添加 Spine 立绘
    * @param key 立绘的标识，一般和立绘位置有关
    * @param url 立绘图片url
    * @param presetPosition
    */
-  public addSpineFigure = addSpineFigureImpl.bind(this);
-  public addSpineBg = addSpineBgImpl.bind(this);
+  public addSpineFigure(key: string, url: string, presetPosition: IFigurePosition = 'center') {
+    if (!WebGAL.spine.addSpineFigure) {
+      logger.warn(`Spine plugin not enabled; skipping Spine figure: ${key}`);
+      return Promise.resolve();
+    }
+    return WebGAL.spine.addSpineFigure(this, key, url, presetPosition);
+  }
+  public addSpineBg(key: string, url: string) {
+    if (!WebGAL.spine.addSpineBg) {
+      logger.warn(`Spine plugin not enabled; skipping Spine background: ${key}`);
+      return Promise.resolve();
+    }
+    return WebGAL.spine.addSpineBg(this, key, url);
+  }
   public addCharacterFigure = addCharacterFigureImpl.bind(this);
   public updateCharacterFigure = updateCharacterFigureImpl.bind(this);
   // 注册到 Ticker 上的函数
@@ -131,6 +154,10 @@ export default class PixiStage {
   // 更新 ticker 状态的防抖标记
   private isTickerUpdatePending = false;
   private referenceBoxWaiters = new Map<string, Set<() => void>>();
+  private stageTransSprite: PIXI.Sprite | null = null;
+  private stageTransRenderTexture: PIXI.RenderTexture | null = null;
+  private stageTransTween: { stop: () => void } | null = null;
+  private stageTransFilter: MaskTransitionFilter | null = null;
 
   /**
    * 暂时没用上，以后可能用
@@ -139,8 +166,14 @@ export default class PixiStage {
   private MAX_TEX_COUNT = 10;
 
   public constructor() {
+    const initialCfg = getStageLayoutConfig();
+    this.stageWidth = initialCfg.stageWidth;
+    this.stageHeight = initialCfg.stageHeight;
+    this.pillarboxMode = initialCfg.pillarbox;
+
     const app = new PIXI.Application({
-      backgroundAlpha: 0,
+      backgroundColor: 0x000000,
+      backgroundAlpha: this.pillarboxMode === 'none' ? 0 : 1,
       preserveDrawingBuffer: true,
       autoStart: false,
     });
@@ -158,13 +191,12 @@ export default class PixiStage {
     // 设置样式
     app.renderer.view.style.position = 'absolute';
     app.renderer.view.style.display = 'block';
+    app.renderer.view.style.width = '100%';
+    app.renderer.view.style.height = '100%';
     app.renderer.view.id = 'pixiCanvas';
     // @ts-ignore
     app.renderer.autoResize = true;
-    const appRoot = document.getElementById('root');
-    if (appRoot) {
-      app.renderer.resize(appRoot.clientWidth, appRoot.clientHeight);
-    }
+    app.renderer.resize(this.stageWidth, this.stageHeight);
     if (isIOS) {
       app.renderer.view.style.zIndex = '-5';
     }
@@ -205,7 +237,80 @@ export default class PixiStage {
     );
     this.currentApp = app;
     if (app.renderer instanceof PIXI.Renderer) this.assets.attach(app.renderer);
+    setStageBackdropMode(this.pillarboxMode);
+
+    this.viewportChangeListener = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ stageDisplayCssW?: number; stageDisplayCssH?: number }>).detail;
+      this.updateRendererResolution(detail?.stageDisplayCssW, detail?.stageDisplayCssH);
+    };
+    window.addEventListener('webgal-viewport-change', this.viewportChangeListener);
+    if (window.__WEBGAL_VIEWPORT__) {
+      this.updateRendererResolution(
+        window.__WEBGAL_VIEWPORT__.stageDisplayCssW,
+        window.__WEBGAL_VIEWPORT__.stageDisplayCssH,
+        true,
+      );
+    }
     this.requestRender();
+  }
+
+  public configureStage(options: { width: number; height: number; pillarbox?: StagePillarboxMode }) {
+    this.stageWidth = options.width;
+    this.stageHeight = options.height;
+    if (options.pillarbox) {
+      this.pillarboxMode = options.pillarbox;
+    }
+    if (this.currentApp) {
+      this.currentApp.renderer.backgroundColor = 0x000000;
+      this.currentApp.renderer.backgroundAlpha = this.pillarboxMode === 'none' ? 0 : 1;
+    }
+    this.mainStageContainer.setBaseX(this.stageWidth / 2);
+    this.mainStageContainer.setBaseY(this.stageHeight / 2);
+    this.mainStageContainer.pivot.set(this.stageWidth / 2, this.stageHeight / 2);
+    setStageBackdropMode(this.pillarboxMode);
+    if (this.pillarboxMode === 'blur' && this.lastBgSource) {
+      updateStageBackdropFromSource(this.lastBgSource, {
+        mode: this.pillarboxMode,
+        durationMs: 0,
+      });
+    }
+    this.updateRendererResolution(
+      window.__WEBGAL_VIEWPORT__?.stageDisplayCssW,
+      window.__WEBGAL_VIEWPORT__?.stageDisplayCssH,
+      true,
+    );
+  }
+
+  public updateRendererResolution(displayCssW?: number, displayCssH?: number, force = false) {
+    if (!this.currentApp) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const cssW = displayCssW && displayCssW > 0 ? displayCssW : this.stageWidth;
+    const cssH = displayCssH && displayCssH > 0 ? displayCssH : this.stageHeight;
+    const rawRes = Math.max((cssW * dpr) / this.stageWidth, (cssH * dpr) / this.stageHeight);
+    const capRes = Math.min(
+      Math.max(SCREEN_CONSTANTS.width, this.stageWidth) / this.stageWidth,
+      Math.max(SCREEN_CONSTANTS.height, this.stageHeight) / this.stageHeight,
+    );
+    const nextRes = Math.max(0.5, Math.min(rawRes, capRes));
+    const expectedBackingW = Math.round(this.stageWidth * this.rendererResolution);
+    if (!force && Math.abs(nextRes - this.rendererResolution) < 0.05 && this.currentApp.renderer.width === expectedBackingW) {
+      return;
+    }
+    this.rendererResolution = nextRes;
+    this.currentApp.renderer.resolution = nextRes;
+    this.currentApp.renderer.resize(this.stageWidth, this.stageHeight);
+    this.currentApp.renderer.view.style.width = '100%';
+    this.currentApp.renderer.view.style.height = '100%';
+    this.requestRender();
+  }
+
+  public setNextBgBackdropDuration(durationMs: number) {
+    this.lastBgDurationMs = Math.max(0, durationMs);
+  }
+
+  public clearBgBackdrop(durationMs = 0) {
+    this.lastBgSource = null;
+    clearStageBackdrop(durationMs);
   }
 
   public requestRender() {
@@ -428,6 +533,16 @@ export default class PixiStage {
         // 挂载
         thisBgContainer.addChild(bgSprite);
         if (texture.baseTexture.resource instanceof GifResource) texture.baseTexture.resource.play();
+        if (key === 'bg-main') {
+          const source = (texture.baseTexture.resource as { source?: CanvasImageSource } | null)?.source;
+          if (source) {
+            this.lastBgSource = source;
+            updateStageBackdropFromSource(source, {
+              mode: this.pillarboxMode,
+              durationMs: this.lastBgDurationMs,
+            });
+          }
+        }
         this.notifyTargetReferenceBoxChanged(key);
         this.requestRender();
       }
@@ -497,6 +612,21 @@ export default class PixiStage {
           thisBgContainer.setBaseY(this.stageHeight / 2);
           thisBgContainer.pivot.set(0, this.stageHeight / 2);
           thisBgContainer.addChild(bgSprite);
+          if (key === 'bg-main') {
+            const syncVideoBackdrop = () => {
+              if (!this.getStageObjByUuid(bgUuid)) return;
+              this.lastBgSource = video;
+              updateStageBackdropFromSource(video, {
+                mode: this.pillarboxMode,
+                durationMs: this.lastBgDurationMs,
+              });
+            };
+            if (video.readyState >= 2) {
+              syncVideoBackdrop();
+            } else {
+              video.addEventListener('loadeddata', syncVideoBackdrop, { once: true });
+            }
+          }
           void video.play().catch((error) => logger.warn('视频背景播放失败', error));
           this.notifyTargetReferenceBoxChanged(key);
           this.requestRender();
@@ -516,7 +646,12 @@ export default class PixiStage {
    * @param url 立绘图片url
    * @param presetPosition
    */
-  public addFigure(key: string, url: string, presetPosition: IFigurePosition = 'center') {
+  public addFigure(
+    key: string,
+    url: string,
+    presetPosition: IFigurePosition = 'center',
+    layout?: IFigureLayoutOptions,
+  ) {
     // 准备用于存放这个立绘的 Container
     const thisFigureContainer = new WebGALPixiContainer();
 
@@ -558,24 +693,16 @@ export default class PixiStage {
         /**
          * 重设大小
          */
-        const originalWidth = texture.width;
-        const originalHeight = texture.height;
-        const scaleX = this.stageWidth / originalWidth;
-        const scaleY = this.stageHeight / originalHeight;
-        const targetScale = Math.min(scaleX, scaleY);
         const figureSprite = new PIXI.Sprite(texture);
-        figureSprite.scale.x = targetScale;
-        figureSprite.scale.y = targetScale;
-        figureSprite.anchor.set(0.5);
-        figureSprite.position.y = this.stageHeight / 2;
-        const targetWidth = originalWidth * targetScale;
-        const targetHeight = originalHeight * targetScale;
-        thisFigureContainer.setBaseY(this.stageHeight / 2);
-        if (targetHeight < this.stageHeight) {
-          thisFigureContainer.setBaseY(this.stageHeight / 2 + (this.stageHeight - targetHeight) / 2);
-        }
-        thisFigureContainer.setBaseX(getFigureBaseX(presetPosition, this.stageWidth, targetWidth));
-        thisFigureContainer.pivot.set(0, this.stageHeight / 2);
+        applyFigureLayout(
+          thisFigureContainer,
+          figureSprite,
+          texture,
+          presetPosition,
+          this.stageWidth,
+          this.stageHeight,
+          layout,
+        );
         thisFigureContainer.addChild(figureSprite);
         if (texture.baseTexture.resource instanceof GifResource) texture.baseTexture.resource.play();
         this.notifyTargetReferenceBoxChanged(key);
@@ -595,156 +722,11 @@ export default class PixiStage {
    */
   // eslint-disable-next-line max-params
   public addLive2dFigure(key: string, jsonPath: string, pos: IFigurePosition) {
-    try {
-      let stageWidth = this.stageWidth;
-      let stageHeight = this.stageHeight;
-
-      figureCash.push(jsonPath);
-
-      // 准备用于存放这个立绘的 Container
-      const thisFigureContainer = new WebGALPixiContainer();
-
-      // 是否有相同 key 的立绘
-      const setFigIndex = this.figureObjects.findIndex((e) => e.key === key);
-      const isFigSet = setFigIndex >= 0;
-
-      // 已经有一个这个 key 的立绘存在了
-      if (isFigSet) {
-        this.removeStageObjectByKey(key);
-      }
-
-      const metadata = this.getFigureMetadataByKey(key);
-      if (metadata) {
-        if (metadata.zIndex) {
-          thisFigureContainer.zIndex = metadata.zIndex;
-        }
-        if (metadata.blendMode) {
-          thisFigureContainer.blendMode = metadata.blendMode;
-        }
-      }
-      // 挂载
-      this.figureContainer.addChild(thisFigureContainer);
-      const figureUuid = uuid();
-      this.figureObjects.push({
-        uuid: figureUuid,
-        key: key,
-        pixiContainer: thisFigureContainer,
-        sourceUrl: jsonPath,
-        sourceType: 'live2d',
-        sourceExt: 'json',
-      });
-      // eslint-disable-next-line @typescript-eslint/no-this-alias
-      const instance = this;
-
-      const setup = () => {
-        if (thisFigureContainer && this.getStageObjByUuid(figureUuid)) {
-          return (async function () {
-            await Live2D.ready;
-            if (!Live2D.isAvailable || !instance.getStageObjByUuid(figureUuid)) return;
-            let overrideBounds: [number, number, number, number] = [0, 0, 0, 0];
-            const mot = stageStateManager.getViewStageState().live2dMotion.find((e) => e.target === key);
-            if (mot?.overrideBounds) {
-              overrideBounds = mot.overrideBounds;
-            }
-            console.log(overrideBounds);
-            const models = await Promise.all([
-              Live2D.Live2DModel.from(jsonPath, {
-                autoInteract: false,
-                overWriteBounds: {
-                  x0: overrideBounds[0],
-                  y0: overrideBounds[1],
-                  x1: overrideBounds[2],
-                  y1: overrideBounds[3],
-                },
-              }),
-            ]);
-
-            models.forEach((model) => {
-              if (!instance.getStageObjByUuid(figureUuid)) {
-                model.destroy();
-                return;
-              }
-              const scaleX = stageWidth / model.width;
-              const scaleY = stageHeight / model.height;
-              const targetScale = Math.min(scaleX, scaleY);
-              const targetWidth = model.width * targetScale;
-              const targetHeight = model.height * targetScale;
-              model.scale.x = targetScale;
-              model.scale.y = targetScale;
-              model.anchor.set(0.5);
-              model.pivot.x += (overrideBounds[0] + overrideBounds[2]) * 0.5;
-              model.pivot.y += (overrideBounds[1] + overrideBounds[3]) * 0.5;
-              model.position.x = 0;
-              model.position.y = stageHeight / 2;
-
-              let baseY = stageHeight / 2;
-              if (targetHeight < stageHeight) {
-                baseY = stageHeight / 2 + (stageHeight - targetHeight) / 2;
-              }
-              thisFigureContainer.setBaseY(baseY);
-              thisFigureContainer.setBaseX(getFigureBaseX(pos, stageWidth, targetWidth));
-
-              thisFigureContainer.pivot.set(0, stageHeight / 2);
-
-              let animation_index = 0;
-              let priority_number = 3;
-
-              // motion
-              let motionToSet = '';
-              const motionFromState = stageStateManager.getViewStageState().live2dMotion.find((e) => e.target === key);
-              if (motionFromState) {
-                motionToSet = motionFromState.motion;
-              }
-              instance.updateL2dMotionByKey(key, motionToSet);
-              model.motion(motionToSet, animation_index, priority_number);
-
-              // expression
-              let expressionToSet = '';
-              const expressionFromState = stageStateManager
-                .getViewStageState()
-                .live2dExpression.find((e) => e.target === key);
-              if (expressionFromState) {
-                expressionToSet = expressionFromState.expression;
-              }
-              instance.updateL2dExpressionByKey(key, expressionToSet);
-              model.expression(expressionToSet);
-
-              // blink
-              let blinkToSet: BlinkParam = baseBlinkParam;
-              const blinkFromState = stageStateManager.getViewStageState().live2dBlink.find((e) => e.target === key);
-              if (blinkFromState) {
-                blinkToSet = { ...blinkToSet, ...blinkFromState.blink };
-              }
-              instance.updateL2dBlinkByKey(key, blinkToSet);
-              model.internalModel?.setBlinkParam(blinkToSet);
-
-              // focus
-              let focusToSet: FocusParam = baseFocusParam;
-              const focusFromState = stageStateManager.getViewStageState().live2dFocus.find((e) => e.target === key);
-              if (focusFromState) {
-                focusToSet = { ...focusToSet, ...focusFromState.focus };
-              }
-              instance.updateL2dFocusByKey(key, focusToSet);
-              model.internalModel?.focusController?.focus(focusToSet.x, focusToSet.y, focusToSet.instant);
-
-              // lip-sync is still a problem and you can not.
-              Live2D.SoundManager.volume = 0; // @ts-ignore
-
-              thisFigureContainer.addChild(model);
-              instance.notifyTargetReferenceBoxChanged(key);
-              instance.requestRender();
-            });
-          })().catch((error) => logger.warn(`Live2D 加载失败：${jsonPath}`, error));
-        }
-      };
-
-      /**
-       * 加载器部分
-       */
-      this.loadStageAsset(figureUuid, setup);
-    } catch (error) {
-      console.error('Live2d Module err: ' + error);
+    if (!WebGAL.live2d.addLive2dFigure) {
+      logger.warn(`Live2D plugin not enabled; skipping Live2D figure: ${key}`);
+      return;
     }
+    WebGAL.live2d.addLive2dFigure(this, key, jsonPath, pos);
   }
 
   public changeModelMotionByKey(key: string, motion: string) {
@@ -1080,7 +1062,7 @@ export default class PixiStage {
     }
   }
 
-  private updateL2dMotionByKey(target: string, motion: string) {
+  public updateL2dMotionByKey(target: string, motion: string) {
     const figureTargetIndex = this.live2dFigureRecorder.findIndex((e) => e.target === target);
     if (figureTargetIndex >= 0) {
       this.live2dFigureRecorder[figureTargetIndex].motion = motion;
@@ -1089,7 +1071,7 @@ export default class PixiStage {
     }
   }
 
-  private updateL2dExpressionByKey(target: string, expression: string) {
+  public updateL2dExpressionByKey(target: string, expression: string) {
     const figureTargetIndex = this.live2dFigureRecorder.findIndex((e) => e.target === target);
     if (figureTargetIndex >= 0) {
       this.live2dFigureRecorder[figureTargetIndex].expression = expression;
@@ -1098,7 +1080,7 @@ export default class PixiStage {
     }
   }
 
-  private updateL2dBlinkByKey(target: string, blink: BlinkParam) {
+  public updateL2dBlinkByKey(target: string, blink: BlinkParam) {
     const figureTargetIndex = this.live2dFigureRecorder.findIndex((e) => e.target === target);
     if (figureTargetIndex >= 0) {
       this.live2dFigureRecorder[figureTargetIndex].blink = blink;
@@ -1107,7 +1089,7 @@ export default class PixiStage {
     }
   }
 
-  private updateL2dFocusByKey(target: string, focus: FocusParam) {
+  public updateL2dFocusByKey(target: string, focus: FocusParam) {
     const figureTargetIndex = this.live2dFigureRecorder.findIndex((e) => e.target === target);
     if (figureTargetIndex >= 0) {
       this.live2dFigureRecorder[figureTargetIndex].focus = focus;
@@ -1125,6 +1107,125 @@ export default class PixiStage {
     for (const resolve of [...waiters]) {
       resolve();
     }
+  }
+
+  public hasStageTransitionSnapshot(): boolean {
+    return this.stageTransSprite !== null;
+  }
+
+  public captureStageTransitionSnapshot(): void {
+    this.clearStageTransitionSnapshot();
+    const app = this.currentApp;
+    if (!app || WebGAL.gameplay.skipAnimation || WebGAL.gameplay.isFastPreview) return;
+    try {
+      const renderTexture = PIXI.RenderTexture.create({
+        width: this.stageWidth,
+        height: this.stageHeight,
+        resolution: this.rendererResolution,
+      });
+      app.renderer.render(this.mainStageContainer, { renderTexture, clear: true });
+      const sprite = new PIXI.Sprite(renderTexture);
+      sprite.width = this.stageWidth;
+      sprite.height = this.stageHeight;
+      sprite.zIndex = 999999;
+      app.stage.sortableChildren = true;
+      app.stage.addChild(sprite);
+      this.stageTransRenderTexture = renderTexture;
+      this.stageTransSprite = sprite;
+      this.requestRender();
+    } catch (e) {
+      logger.warn('Failed to capture stage transition snapshot', e);
+      this.clearStageTransitionSnapshot();
+    }
+  }
+
+  public playStageTransition(options: {
+    duration: number;
+    maskFile?: string;
+    maskInvert?: boolean;
+    maskFeather?: number;
+    ease?: string;
+  }): void {
+    const sprite = this.stageTransSprite;
+    if (!sprite) return;
+    const duration = Math.max(0, options.duration);
+    if (duration <= 0 || WebGAL.gameplay.skipAnimation) {
+      this.clearStageTransitionSnapshot();
+      return;
+    }
+    if (this.stageTransTween) {
+      this.stageTransTween.stop();
+      this.stageTransTween = null;
+    }
+    const easeFn = resolveMaskEasing(options.ease);
+    if (options.maskFile) {
+      const maskTex = PIXI.Texture.from(resolveMaskUrl(options.maskFile));
+      const maskFilter = new MaskTransitionFilter(
+        maskTex,
+        this.stageWidth,
+        this.stageHeight,
+        options.maskInvert ?? false,
+        options.maskFeather ?? 0.12,
+        true,
+      );
+      this.stageTransFilter = maskFilter;
+      sprite.filters = [maskFilter];
+      maskFilter.setProgress(0, maskTex);
+      this.requestRender();
+      this.stageTransTween = popmotion.animate({
+        from: 0,
+        to: 1,
+        duration,
+        ease: easeFn,
+        onUpdate: (v) => {
+          if (this.stageTransFilter !== maskFilter) return;
+          maskFilter.setProgress(v, maskTex);
+          this.requestRender();
+        },
+        onComplete: () => {
+          this.clearStageTransitionSnapshot();
+        },
+      });
+    } else {
+      sprite.alpha = 1;
+      this.requestRender();
+      this.stageTransTween = popmotion.animate({
+        from: 1,
+        to: 0,
+        duration,
+        ease: easeFn,
+        onUpdate: (v) => {
+          if (this.stageTransSprite !== sprite) return;
+          sprite.alpha = v;
+          this.requestRender();
+        },
+        onComplete: () => {
+          this.clearStageTransitionSnapshot();
+        },
+      });
+    }
+  }
+
+  public clearStageTransitionSnapshot(): void {
+    if (this.stageTransTween) {
+      this.stageTransTween.stop();
+      this.stageTransTween = null;
+    }
+    if (this.stageTransSprite) {
+      this.stageTransSprite.filters = null;
+      this.stageTransSprite.parent?.removeChild(this.stageTransSprite);
+      this.stageTransSprite.destroy();
+      this.stageTransSprite = null;
+    }
+    if (this.stageTransFilter) {
+      this.stageTransFilter.destroy();
+      this.stageTransFilter = null;
+    }
+    if (this.stageTransRenderTexture) {
+      this.stageTransRenderTexture.destroy(true);
+      this.stageTransRenderTexture = null;
+    }
+    this.requestRender();
   }
 
   private lockStageObject(targetName: string) {

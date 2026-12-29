@@ -315,3 +315,16 @@ $endTransform: scale(1, 1) translate3d(0, 0, 0);
     transform: $endTransform;
   }
 }
+
+:global(body.wg-portrait) {
+  .extra_top {
+    height: auto;
+    padding: var(--wg-pad-top, 40px) 24px 20px;
+    align-items: center;
+  }
+
+  .extra_title {
+    font-size: 64px;
+    height: auto;
+  }
+}

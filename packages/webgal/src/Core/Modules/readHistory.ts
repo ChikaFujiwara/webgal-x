@@ -7,6 +7,7 @@ import { SceneManager } from './scene';
 import { setReadHistory } from '@/store/userDataReducer';
 import { setStorage } from '../controller/storage/storageController';
 import { stageStateManager } from '@/Core/Modules/stage/stageStateManager';
+import type { ICompiledScene, IPersistAnchor } from '@webgal/compiler/ir';
 
 let debugTextReadMode: boolean | null = null;
 
@@ -84,12 +85,21 @@ export class ReadHistoryManager {
     setStorage();
   }
 
-  private addReadHistory() {
-    const scenarioName = this.sceneManager.sceneData.currentScene.sceneName;
-    const index = this.sceneManager.sceneData.currentSentenceId;
+  private getAnchorKeyAndIndex(anchor?: IPersistAnchor): { key: string; index: number } {
+    if (anchor?.sayOrdinal !== undefined) {
+      return { key: `${anchor.sceneId}::say`, index: anchor.sayOrdinal };
+    }
+    return {
+      key: this.sceneManager.sceneData.currentScene.sceneName,
+      index: this.sceneManager.sceneData.currentSentenceId,
+    };
+  }
+
+  private addReadHistory(anchor?: IPersistAnchor) {
+    const { key: scenarioName, index } = this.getAnchorKeyAndIndex(anchor);
 
     if (!this.history.has(scenarioName)) {
-      const length = this.sceneManager.sceneData.currentScene.sentenceList.length;
+      const length = Math.max(index + 1, this.sceneManager.sceneData.currentScene.sentenceList.length);
       this.history.set(scenarioName, new Uint8Array(Math.ceil(length / 8)));
     }
     let bitset = this.history.get(scenarioName)!;
@@ -97,7 +107,7 @@ export class ReadHistoryManager {
     // 处理因剧本更新可能导致的 index 溢出问题
     const requiredIndex = index >> 3;
     if (requiredIndex >= bitset.length) {
-      const length = this.sceneManager.sceneData.currentScene.sentenceList.length;
+      const length = Math.max(index + 1, this.sceneManager.sceneData.currentScene.sentenceList.length);
       const newBitset = new Uint8Array(Math.ceil(length / 8));
       newBitset.set(bitset);
       bitset = newBitset;
@@ -109,20 +119,59 @@ export class ReadHistoryManager {
     this.saveReadHistory(scenarioName);
   }
 
-  public checkIsRead() {
+  private isBitSet(key: string, index: number): boolean {
+    if (index < 0 || !this.history.has(key)) {
+      return false;
+    }
+    const bitset = this.history.get(key)!;
+    const byteIndex = index >> 3;
+    if (byteIndex >= bitset.length) {
+      return false;
+    }
+    return (bitset[byteIndex] & (1 << (index & 7))) !== 0;
+  }
+
+  public isSentenceRead(sceneName: string, sentenceId: number): boolean {
+    this.checkLoad();
+    return this.isBitSet(sceneName, sentenceId);
+  }
+
+  public isSayRead(sceneId: string, sayOrdinal: number): boolean {
+    this.checkLoad();
+    return this.isBitSet(`${sceneId}::say`, sayOrdinal);
+  }
+
+  public isCompiledInstructionRead(scene: ICompiledScene, pc: number): boolean {
+    this.checkLoad();
+    if (pc < 0 || pc >= scene.instructions.length) {
+      return false;
+    }
+    const instr = scene.instructions[pc];
+    if (instr.sayOrdinal !== undefined) {
+      return this.isBitSet(`${scene.sceneId}::say`, instr.sayOrdinal);
+    }
+    return true;
+  }
+
+  public reload(): void {
+    this.history.clear();
+    this.load = false;
+    this.checkLoad();
+  }
+
+  public checkIsRead(anchor?: IPersistAnchor) {
     this.checkLoad();
 
-    const scenarioName = this.sceneManager.sceneData.currentScene.sceneName;
-    const index = this.sceneManager.sceneData.currentSentenceId;
+    const { key: scenarioName, index } = this.getAnchorKeyAndIndex(anchor);
+    const isRead = this.isBitSet(scenarioName, index);
 
-    let isRead = false;
-    if (this.history.has(scenarioName)) {
-      const bitset = this.history.get(scenarioName)!;
-      isRead = (bitset[index >> 3] & (1 << (index & 7))) !== 0;
+    if (anchor === undefined || anchor.sayOrdinal !== undefined) {
+      stageStateManager.setStage('isRead', debugTextReadMode ?? isRead);
+    } else if (debugTextReadMode !== null) {
+      stageStateManager.setStage('isRead', debugTextReadMode);
     }
-    stageStateManager.setStage('isRead', debugTextReadMode ?? isRead);
-    if (!isRead) {
-      this.addReadHistory();
+    if (!isRead && !webgalStore.getState().GUI.isInReplayMode) {
+      this.addReadHistory(anchor);
     }
   }
 }

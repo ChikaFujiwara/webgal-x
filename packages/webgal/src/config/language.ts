@@ -54,4 +54,119 @@ export const i18nTranslationResources: Record<string, { translation: Record<stri
 
 export const defaultLanguage: language = language.zhCn;
 
+export type StartupLanguageDecision =
+  | { action: 'apply'; lang: language; syncStorage: boolean }
+  | { action: 'select'; languageKeys: string[] };
+
+/**
+ * Normalize legacy underscore codes (`zh_CN`, `pt_BR`), BCP-47 tags (`zh-CN`, `ja-JP`),
+ * and internal WebGAL enum keys (`zhCn`, `ptBr`) into a `language` enum value.
+ */
+export function parseLanguageCode(raw: string): language | undefined {
+  const normalized = raw.trim().toLowerCase().replace(/_/g, '-');
+  if (!normalized) return undefined;
+
+  switch (normalized) {
+    case 'zh':
+    case 'zh-cn':
+    case 'zh-hans':
+    case 'zh-sg':
+    case 'zhcn':
+      return language.zhCn;
+    case 'zh-tw':
+    case 'zh-hant':
+    case 'zh-hk':
+    case 'zh-mo':
+    case 'zhtw':
+      return language.zhTw;
+    case 'en':
+    case 'en-us':
+    case 'en-gb':
+      return language.en;
+    case 'ja':
+    case 'ja-jp':
+    case 'jp':
+      return language.jp;
+    case 'fr':
+    case 'fr-fr':
+      return language.fr;
+    case 'de':
+    case 'de-de':
+      return language.de;
+    case 'pt':
+    case 'pt-br':
+    case 'ptbr':
+      return language.ptBr;
+    case 'ko':
+    case 'ko-kr':
+      return language.ko;
+  }
+
+  if (normalized.startsWith('en-')) return language.en;
+  if (normalized.startsWith('ja-')) return language.jp;
+  if (normalized.startsWith('fr-')) return language.fr;
+  if (normalized.startsWith('de-')) return language.de;
+  if (normalized.startsWith('pt-')) return language.ptBr;
+  if (normalized.startsWith('ko-')) return language.ko;
+
+  return undefined;
+}
+
+/**
+ * Decide whether to auto-apply a language or present the LANGUAGE SELECT modal at startup.
+ * Priority:
+ * 1. User preference stored in `localStorage.lang`
+ * 2. Explicit `Default_Language` in `game/config.txt`
+ * 3. Externalized script text locales (`externalTextLocales`):
+ *    - exactly 1 mapped language -> auto-apply and skip modal
+ *    - >1 mapped languages -> show only those selectable languages
+ * 4. Fallback to full `languages` list
+ */
+export function resolveStartupLanguageDecision(options: {
+  storedLang: string | null;
+  defaultLanguageConfig: string;
+  availableTextLocales: readonly string[];
+}): StartupLanguageDecision {
+  const { storedLang, defaultLanguageConfig, availableTextLocales } = options;
+
+  if (storedLang !== null && storedLang.trim() !== '') {
+    const parsedNum = Number(storedLang);
+    if (Number.isFinite(parsedNum) && language[parsedNum] !== undefined) {
+      return { action: 'apply', lang: parsedNum as language, syncStorage: false };
+    }
+  }
+
+  const trimmedDefault = defaultLanguageConfig.trim();
+  if (trimmedDefault !== '') {
+    return {
+      action: 'apply',
+      lang: parseLanguageCode(trimmedDefault) ?? defaultLanguage,
+      syncStorage: true,
+    };
+  }
+
+  const mappedKeys: string[] = [];
+  const mappedLangs: language[] = [];
+  const seen = new Set<language>();
+  for (const locale of availableTextLocales) {
+    const parsed = parseLanguageCode(locale);
+    if (parsed === undefined || seen.has(parsed)) continue;
+    const key = language[parsed];
+    if (key && Object.prototype.hasOwnProperty.call(languages, key)) {
+      seen.add(parsed);
+      mappedLangs.push(parsed);
+      mappedKeys.push(key);
+    }
+  }
+
+  if (mappedLangs.length === 1) {
+    return { action: 'apply', lang: mappedLangs[0], syncStorage: true };
+  }
+  if (mappedLangs.length > 1) {
+    return { action: 'select', languageKeys: mappedKeys };
+  }
+
+  return { action: 'select', languageKeys: Object.keys(languages) };
+}
+
 export default languages;

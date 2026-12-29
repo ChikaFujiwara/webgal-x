@@ -29,12 +29,29 @@ export default function IMSSTextbox(props: ITextboxProps) {
     isUseStroke,
     textboxOpacity,
     textSizeState,
+    textboxMode = 'normal',
+    surfaceHandlers,
   } = props;
 
   const applyStyle = useApplyStyle('textbox');
   const readTextClassName = isRead ? ` ${applyStyle('readText', styles.readText)}` : '';
   const readTextInnerClassName = isRead ? ` ${applyStyle('readTextInner', styles.readTextInner)}` : '';
   const textboxRef = useRef<HTMLDivElement>(null);
+  const textScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isPreview) return;
+    if (textScrollRef.current) {
+      textScrollRef.current.scrollTop = 0;
+    }
+  }, [currentDialogKey, isPreview]);
+
+  useEffect(() => {
+    if (isPreview || concatPrefixNodeCount <= 0) return;
+    if (textScrollRef.current) {
+      textScrollRef.current.scrollTop = textScrollRef.current.scrollHeight;
+    }
+  }, [textArray.length, concatPrefixNodeCount, isPreview]);
 
   useEffect(() => {
     if (isPreview) return;
@@ -83,8 +100,17 @@ export default function IMSSTextbox(props: ITextboxProps) {
           <span key={index} style={{ position: 'relative' }}>
             <span className={styles.zhanwei + styleAllText}>
               {e}
-              <span className={applyStyle('outerName', styles.outerName) + styleClassName + styleAllText}>{e}</span>
-              {isUseStroke && <span className={applyStyle('innerName', styles.innerName) + styleAllText}>{e}</span>}
+              <span
+                data-wg-text-layer="outer"
+                className={applyStyle('outerName', styles.outerName) + styleClassName + styleAllText}
+              >
+                {e}
+              </span>
+              {isUseStroke && (
+                <span data-wg-text-layer="inner" className={applyStyle('innerName', styles.innerName) + styleAllText}>
+                  {e}
+                </span>
+              )}
             </span>
           </span>
         );
@@ -118,6 +144,7 @@ export default function IMSSTextbox(props: ITextboxProps) {
       let style = '';
       let tips = '';
       let style_alltext = '';
+      let link = '';
       if (en.enhancedValue) {
         const data = en.enhancedValue;
         for (const dataElem of data) {
@@ -131,6 +158,9 @@ export default function IMSSTextbox(props: ITextboxProps) {
               break;
             case 'style-alltext':
               style_alltext = value;
+              break;
+            case 'link':
+              link = value;
               break;
           }
         }
@@ -149,22 +179,36 @@ export default function IMSSTextbox(props: ITextboxProps) {
         textRevealEnd === undefined ? textDuration : Math.min(textDuration, Math.max(0, textRevealEnd - delay));
       const styleClassName = ' ' + css(style);
       const styleAllText = ' ' + css(style_alltext);
+      const inlineLinkClass = link ? ` ${styles.inlineLink}` : '';
       if (isConcatPrefix) {
         return (
           <span
             // data-text={e}
             id={`${delay}`}
+            data-wg-link={link || undefined}
             className={
-              applyStyle('TextBox_textElement_Settled', styles.TextBox_textElement_Settled) + readTextClassName
+              applyStyle('TextBox_textElement_Settled', styles.TextBox_textElement_Settled) +
+              readTextClassName +
+              inlineLinkClass
             }
             key={currentDialogKey + index}
             style={{ animationDelay: `${delay}ms`, animationDuration: `${textDuration}ms` }}
           >
             <span className={styles.zhanwei + styleAllText}>
               {e}
-              <span className={outerClassName + readTextOuterClassName + styleClassName + styleAllText}>{e}</span>
+              <span
+                data-wg-text-layer="outer"
+                className={outerClassName + readTextOuterClassName + styleClassName + styleAllText}
+              >
+                {e}
+              </span>
               {isUseStroke && (
-                <span className={applyStyle('inner', styles.inner) + readTextInnerClassName + styleAllText}>{e}</span>
+                <span
+                  data-wg-text-layer="inner"
+                  className={applyStyle('inner', styles.inner) + readTextInnerClassName + styleAllText}
+                >
+                  {e}
+                </span>
               )}
             </span>
           </span>
@@ -174,18 +218,29 @@ export default function IMSSTextbox(props: ITextboxProps) {
         <span
           // data-text={e}
           id={`${delay}`}
+          data-wg-link={link || undefined}
           className={`${applyStyle(
             'TextBox_textElement_start',
             styles.TextBox_textElement_start,
-          )}${readTextClassName} Textelement_start`}
+          )}${readTextClassName}${inlineLinkClass} Textelement_start`}
           key={currentDialogKey + index}
           style={{ animationDelay: `${delay}ms`, animationDuration: `${duration}ms`, position: 'relative' }}
         >
           <span className={styles.zhanwei + styleAllText}>
             {e}
-            <span className={outerClassName + readTextOuterClassName + styleClassName + styleAllText}>{e}</span>
+            <span
+              data-wg-text-layer="outer"
+              className={outerClassName + readTextOuterClassName + styleClassName + styleAllText}
+            >
+              {e}
+            </span>
             {isUseStroke && (
-              <span className={applyStyle('inner', styles.inner) + readTextInnerClassName + styleAllText}>{e}</span>
+              <span
+                data-wg-text-layer="inner"
+                className={applyStyle('inner', styles.inner) + readTextInnerClassName + styleAllText}
+              >
+                {e}
+              </span>
             )}
           </span>
         </span>
@@ -215,7 +270,7 @@ export default function IMSSTextbox(props: ITextboxProps) {
   return (
     <>
       {isText && (
-        <div ref={textboxRef} className={styles.TextBox_Container}>
+        <div ref={textboxRef} className={styles.TextBox_Container} data-wg-textbox-mode={textboxMode}>
           <div
             className={
               applyStyle('TextBox_main', styles.TextBox_main) +
@@ -232,6 +287,7 @@ export default function IMSSTextbox(props: ITextboxProps) {
           />
           <div
             id="textBoxMain"
+            {...(!isPreview ? surfaceHandlers : undefined)}
             className={
               applyStyle('TextBox_main', styles.TextBox_main) +
               ' ' +
@@ -243,11 +299,11 @@ export default function IMSSTextbox(props: ITextboxProps) {
               fontFamily: font,
             }}
           >
-            <div id="miniAvatar" className={applyStyle('miniAvatarContainer', styles.miniAvatarContainer)}>
-              {miniAvatar !== '' && (
+            {miniAvatar !== '' && (
+              <div id="miniAvatar" className={applyStyle('miniAvatarContainer', styles.miniAvatarContainer)}>
                 <img className={applyStyle('miniAvatarImg', styles.miniAvatarImg)} alt="miniAvatar" src={miniAvatar} />
-              )}
-            </div>
+              </div>
+            )}
             {isHasName && (
               <>
                 <div
@@ -274,6 +330,8 @@ export default function IMSSTextbox(props: ITextboxProps) {
               </>
             )}
             <div
+              ref={textScrollRef}
+              data-wg-text-scroll="true"
               className={`${lhCss} ${applyStyle('text', styles.text)}`}
               style={{
                 fontSize,

@@ -22,3 +22,19 @@
     opacity: 1;
   }
 }
+
+:global(body.wg-portrait) .Menu_main {
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--wg-pad-top, 40px);
+  padding-bottom: var(--wg-pad-bottom, 40px);
+  box-sizing: border-box;
+}
+
+:global(body.wg-portrait) .Menu_TagContent {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}

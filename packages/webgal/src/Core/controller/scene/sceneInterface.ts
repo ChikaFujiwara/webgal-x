@@ -44,6 +44,17 @@ export enum commandType {
   return, // 从被调用的场景返回
   changeFigureDiff, // 切换等尺寸静态立绘差分；追加以保持旧指令编号
   character, // 管理静态组合角色
+  elseif,
+  else,
+  endif,
+  while,
+  endWhile,
+  macro,
+  endMacro,
+  callMacro,
+  moveFigure,
+  beginTrans,
+  trans,
 }
 
 /**
@@ -80,6 +91,9 @@ export interface ISentence {
   inlineComment: string; // 行内注释
   /** 本条是多行语句被折叠掉的续行占位，仅用于补齐行数，不是一条可停靠的语句 */
   isLineBreakHolder: boolean;
+  blockEnd?: number;
+  branchNext?: number;
+  jumpTarget?: number;
 }
 
 /**

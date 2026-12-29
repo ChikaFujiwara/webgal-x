@@ -1,15 +1,20 @@
 import { Texture } from 'pixi.js';
+import { WebGAL } from '@/Core/WebGAL';
 import { Assets, decodeData } from './assetParsers';
 import { LoadDependency, PreparedResource, ResourceRequest } from './resourceTypes';
 
 export async function loadResource(request: ResourceRequest, dependency: LoadDependency): Promise<PreparedResource> {
   if (request.kind === 'live2d') {
-    const { loadLive2dResources } = await import('./live2dAssets');
-    return loadLive2dResources(request.url, dependency);
+    if (WebGAL.live2d.loadResources) {
+      return WebGAL.live2d.loadResources(request.url, dependency);
+    }
+    return { value: undefined };
   }
   if (request.kind === 'spine') {
-    const { loadSpineResources } = await import('./spineAssets');
-    return loadSpineResources(request.url, dependency);
+    if (WebGAL.spine.loadResources) {
+      return WebGAL.spine.loadResources(request.url, dependency);
+    }
+    throw new Error('Spine 未启用，请显式加载 @webgal/plugin-spine 插件并配置运行时');
   }
   if (request.kind === 'character') {
     const { loadCharacterResources } = await import('./characterAssets');

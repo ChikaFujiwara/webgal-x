@@ -1,9 +1,138 @@
 {
   "name": "webgal-engine",
   "version": "4.6.7",
+  "sideEffects": [
+    "*.css",
+    "*.scss"
+  ],
+  "exports": {
+    ".": {
+      "types": "./lib.d.ts",
+      "import": "./dist-lib/index.mjs"
+    },
+    "./plugins/manifests": {
+      "types": "./types/lib/plugins/manifests.d.ts",
+      "import": "./dist-lib/plugins/manifests.mjs"
+    },
+    "./plugins/video": {
+      "types": "./types/lib/plugins/video.d.ts",
+      "import": "./dist-lib/plugins/video.mjs"
+    },
+    "./plugins/live2d": {
+      "types": "./types/lib/plugins/live2d.d.ts",
+      "import": "./dist-lib/plugins/live2d.mjs"
+    },
+    "./plugins/spine": {
+      "types": "./types/lib/plugins/spine.d.ts",
+      "import": "./dist-lib/plugins/spine.mjs"
+    },
+    "./plugins/flowchart": {
+      "types": "./types/lib/plugins/flowchart.d.ts",
+      "import": "./dist-lib/plugins/flowchart.mjs"
+    },
+    "./plugins/gallery": {
+      "types": "./types/lib/plugins/gallery.d.ts",
+      "import": "./dist-lib/plugins/gallery.mjs"
+    },
+    "./plugins/tips": {
+      "types": "./types/lib/plugins/tips.d.ts",
+      "import": "./dist-lib/plugins/tips.mjs"
+    },
+    "./plugins/title-fx": {
+      "types": "./types/lib/plugins/title-fx.d.ts",
+      "import": "./dist-lib/plugins/title-fx.mjs"
+    },
+    "./plugins/cloud-sync": {
+      "types": "./types/lib/plugins/cloud-sync.d.ts",
+      "import": "./dist-lib/plugins/cloud-sync.mjs"
+    },
+    "./plugins/steam": {
+      "types": "./types/lib/plugins/steam.d.ts",
+      "import": "./dist-lib/plugins/steam.mjs"
+    },
+    "./presets/manifests": {
+      "types": "./types/lib/presets/manifests.d.ts",
+      "import": "./dist-lib/presets/manifests.mjs"
+    },
+    "./presets/minimal": {
+      "types": "./types/lib/presets/minimal.d.ts",
+      "import": "./dist-lib/presets/minimal.mjs"
+    },
+    "./presets/classic-2d": {
+      "types": "./types/lib/presets/classic-2d.d.ts",
+      "import": "./dist-lib/presets/classic-2d.mjs"
+    },
+    "./presets/full": {
+      "types": "./types/lib/presets/full.d.ts",
+      "import": "./dist-lib/presets/full.mjs"
+    },
+    "./adapters/manifests": {
+      "types": "./types/lib/adapters/manifests.d.ts",
+      "import": "./dist-lib/adapters/manifests.mjs"
+    },
+    "./adapters/bgi": {
+      "types": "./types/lib/adapters/bgi.d.ts",
+      "import": "./dist-lib/adapters/bgi.mjs"
+    },
+    "./adapters/kagex": {
+      "types": "./types/lib/adapters/kagex.d.ts",
+      "import": "./dist-lib/adapters/kagex.mjs"
+    },
+    "./adapters/reallive": {
+      "types": "./types/lib/adapters/reallive.d.ts",
+      "import": "./dist-lib/adapters/reallive.mjs"
+    },
+    "./adapters/softpal": {
+      "types": "./types/lib/adapters/softpal.d.ts",
+      "import": "./dist-lib/adapters/softpal.mjs"
+    },
+    "./adapters/livemaker": {
+      "types": "./types/lib/adapters/livemaker.d.ts",
+      "import": "./dist-lib/adapters/livemaker.mjs"
+    },
+    "./adapters/ffd": {
+      "types": "./types/lib/adapters/ffd.d.ts",
+      "import": "./dist-lib/adapters/ffd.mjs"
+    },
+    "./adapters/org": {
+      "types": "./types/lib/adapters/org.d.ts",
+      "import": "./dist-lib/adapters/org.mjs"
+    },
+    "./style.css": "./dist-lib/style.css",
+    "./fonts.css": "./src/assets/fonts/fonts.css",
+    "./package.json": "./package.json",
+    "./shell/*": "./public/*"
+  },
+  "typesVersions": {
+    "*": {
+      "plugins/manifests": ["./types/lib/plugins/manifests.d.ts"],
+      "plugins/video": ["./types/lib/plugins/video.d.ts"],
+      "plugins/live2d": ["./types/lib/plugins/live2d.d.ts"],
+      "plugins/spine": ["./types/lib/plugins/spine.d.ts"],
+      "plugins/flowchart": ["./types/lib/plugins/flowchart.d.ts"],
+      "plugins/gallery": ["./types/lib/plugins/gallery.d.ts"],
+      "plugins/tips": ["./types/lib/plugins/tips.d.ts"],
+      "plugins/title-fx": ["./types/lib/plugins/title-fx.d.ts"],
+      "plugins/cloud-sync": ["./types/lib/plugins/cloud-sync.d.ts"],
+      "plugins/steam": ["./types/lib/plugins/steam.d.ts"],
+      "presets/manifests": ["./types/lib/presets/manifests.d.ts"],
+      "presets/minimal": ["./types/lib/presets/minimal.d.ts"],
+      "presets/classic-2d": ["./types/lib/presets/classic-2d.d.ts"],
+      "presets/full": ["./types/lib/presets/full.d.ts"],
+      "adapters/manifests": ["./types/lib/adapters/manifests.d.ts"],
+      "adapters/bgi": ["./types/lib/adapters/bgi.d.ts"],
+      "adapters/kagex": ["./types/lib/adapters/kagex.d.ts"],
+      "adapters/reallive": ["./types/lib/adapters/reallive.d.ts"],
+      "adapters/softpal": ["./types/lib/adapters/softpal.d.ts"],
+      "adapters/livemaker": ["./types/lib/adapters/livemaker.d.ts"],
+      "adapters/ffd": ["./types/lib/adapters/ffd.d.ts"],
+      "adapters/org": ["./types/lib/adapters/org.d.ts"]
+    }
+  },
   "scripts": {
     "dev": "vite --host --port 3000",
     "build": "node scripts/update-engine-version.js && cross-env NODE_ENV=production tsc && vite build --base=./",
+    "build:lib": "node scripts/update-engine-version.js && cross-env NODE_ENV=production tsc && vite build --config vite.lib.config.ts",
     "preview": "vite preview",
     "lint": "eslint \"src/**/*.{ts,tsx}\" --fix",
     "prepublishOnly": "npm run build"
@@ -14,7 +143,7 @@
     "@pixi/assets": "6.5.10",
     "@pixi/basis": "6.5.10",
     "@reduxjs/toolkit": "^1.8.1",
-    "angular-expressions": "^1.4.3",
+    "@webgal/compiler": "*",
     "axios": "^1.13.5",
     "cloudlogjs": "^1.0.9",
     "gifuct-js": "^2.1.2",
@@ -55,6 +184,7 @@
     "typescript": "^4.9.5",
     "typescript-eslint": "^8.65.0",
     "unplugin-info": "^1.2.2",
-    "vite": "^5.4.21"
+    "vite": "^5.4.21",
+    "vite-plugin-webgal": "*"
   }
 }

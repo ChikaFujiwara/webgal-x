@@ -1,7 +1,8 @@
-import { startFast, startTemporaryFast, stopAll, stopFast } from '@/Core/controller/gamePlay/fastSkip';
+import { skipReadSegment, startFast, startTemporaryFast, stopAll, stopFast } from '@/Core/controller/gamePlay/fastSkip';
 import { nextSentence } from '@/Core/controller/gamePlay/nextSentence';
 import { fastSaveGame } from '@/Core/controller/storage/fastSaveLoad';
 import { setStorage } from '@/Core/controller/storage/storageController';
+import { isMobile } from '@/Core/initializeScript';
 import { WebGAL } from '@/Core/WebGAL';
 import { useGenSyncRef } from '@/hooks/useGenSyncRef';
 import { useMounted, useUnMounted, useUpdated } from '@/hooks/useLifeCycle';
@@ -39,6 +40,12 @@ export const keyboard: Keyboard | undefined = 'keyboard' in navigator && (naviga
 // export const fastSaveGameKey = `FastSaveKey`;
 // export const isFastSaveKey = `FastSaveActive`;
 
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
+}
+
 export function useHotkey(opt?: HotKeyType) {
   useMouseRightClickHotKey();
   useMouseWheel();
@@ -47,6 +54,7 @@ export function useHotkey(opt?: HotKeyType) {
   useFastSaveBeforeUnloadPage();
   useSpaceAndEnter();
   useToggleFullScreen();
+  useExtendedHotkeys();
 }
 
 /**
@@ -71,6 +79,10 @@ export function useMouseRightClickHotKey() {
       setComponentVisibility('showExtra', false);
     }
     if (isGameActive()) {
+      if (isMobile) {
+        ev.preventDefault();
+        return false;
+      }
       setComponentVisibility('showTextBox', !GUIStore.current.showTextBox);
     }
     if (isInBackLog()) {
@@ -115,13 +127,37 @@ export function useMouseWheel() {
   // 防止一直往下滚的时候顺着滚出历史记录
   // 问就是抄的999
   const prevDownWheelTimeRef = useRef(0);
-  const handleMouseWheel = useCallback((ev) => {
+  const lastTextboxWheelScrollRef = useRef(0);
+  const handleMouseWheel = useCallback((ev: WheelEvent & { wheelDelta?: number }) => {
     if (isPanicOverlayOpen()) return;
     const direction =
+      (ev.deltaY && (ev.deltaY < 0 ? 'up' : 'down')) ||
       (ev.wheelDelta && (ev.wheelDelta > 0 ? 'up' : 'down')) ||
       (ev.detail && (ev.detail < 0 ? 'up' : 'down')) ||
       'down';
     const ctrlKey = ev.ctrlKey;
+    if (isGameActive() && !ctrlKey) {
+      const scrollEl = document.querySelector('#textBoxMain [data-wg-text-scroll="true"]') as HTMLElement | null;
+      if (scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight + 2) {
+        const rect = scrollEl.getBoundingClientRect();
+        const inside =
+          ev.clientX >= rect.left &&
+          ev.clientX <= rect.right &&
+          ev.clientY >= rect.top &&
+          ev.clientY <= rect.bottom;
+        if (inside) {
+          const canScrollUp = scrollEl.scrollTop > 1;
+          const canScrollDown = scrollEl.scrollTop + scrollEl.clientHeight < scrollEl.scrollHeight - 1;
+          if ((direction === 'up' && canScrollUp) || (direction === 'down' && canScrollDown)) {
+            lastTextboxWheelScrollRef.current = Date.now();
+            return;
+          }
+          if (Date.now() - lastTextboxWheelScrollRef.current < 220) {
+            return;
+          }
+        }
+      }
+    }
     const dom = document.querySelector(`.${styles.backlog_content}`);
     if (isGameActive() && direction === 'up' && !ctrlKey) {
       setComponentVisibility('showBacklog', true);
@@ -163,9 +199,13 @@ export function usePanic() {
   const GUIStore = useGenSyncRef((state: RootState) => state.GUI);
   const isTitleShown = useCallback(() => GUIStore.current.showTitle, [GUIStore]);
   const isPanicOverlayOpen = useIsPanicOverlayOpen(GUIStore);
+  const isShowExtra = useIsOpenedExtra(GUIStore);
   const setComponentVisibility = useSetComponentVisibility();
   const handlePressPanicButton = useCallback((ev: KeyboardEvent) => {
+    if (isEditableElement(ev.target)) return;
+    if (Date.now() < WebGAL.gameplay.suppressPanicUntil) return;
     if (!isPanicButton(ev) || isTitleShown()) return;
+    if (isShowExtra()) return;
     if (isPanicOverlayOpen()) {
       setComponentVisibility('showPanicOverlay', false);
       // todo: resume
@@ -195,6 +235,7 @@ export function useSkip() {
   // 判断按键是否为ctrl
   const isCtrlKey = useCallback((e) => e.keyCode === 17, []);
   const handleCtrlKeydown = useCallback((e) => {
+    if (isEditableElement(e.target)) return;
     if (isCtrlKey(e) && isGameActive()) {
       // 按下 ctrl 键快进时，强制全文快进
       startFast(true);
@@ -256,6 +297,7 @@ function useGameActive<T = any>(GUIStore: T & any): () => boolean {
       !GUIStore.current.showMenuPanel &&
       !GUIStore.current.showBacklog &&
       !GUIStore.current.showFlowchart &&
+      !GUIStore.current.showExtra &&
       !GUIStore.current.showPanicOverlay
     );
   }, [GUIStore]);
@@ -343,6 +385,7 @@ export function useSpaceAndEnter() {
     return e.keyCode === 32 || e.keyCode === 13;
   }, []);
   const handleKeydown = useCallback((e) => {
+    if (isEditableElement(e.target)) return;
     if (isSpaceOrEnter(e) && isGameActive() && !lockRef.current) {
       if (!GUIStore.current.showTextBox) {
         setComponentVisibility('showTextBox', true);
@@ -403,4 +446,33 @@ function useToggleFullScreen() {
     dispatch(setOptionData({ key: 'fullScreen', value: isFullScreen ? 0 : 1 }));
     if (WebGAL.gameKey) setStorage();
   }, [isFullScreen]);
+}
+
+function useExtendedHotkeys() {
+  const GUIStore = useGenSyncRef((state: RootState) => state.GUI);
+  const isGameActive = useGameActive(GUIStore);
+  const setComponentVisibility = useSetComponentVisibility();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableElement(e.target) || e.repeat) return;
+
+      if (e.altKey && (e.key === 'g' || e.key === 'G')) {
+        if (!GUIStore.current.enableAppreciationMode) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setComponentVisibility('showExtra', !GUIStore.current.showExtra);
+        return;
+      }
+
+      if (e.shiftKey && (e.key === 's' || e.key === 'S') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (!isGameActive()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        skipReadSegment();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 }

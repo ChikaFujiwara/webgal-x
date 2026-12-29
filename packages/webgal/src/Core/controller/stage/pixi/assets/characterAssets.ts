@@ -8,6 +8,7 @@ import {
   resolveCharacterLayers,
 } from '@/Core/character/characterTemplate';
 import { SCREEN_CONSTANTS } from '@/Core/util/constants';
+import { WebGAL } from '@/Core/WebGAL';
 import { logger } from '@/Core/util/logger';
 import type { LoadDependency, PreparedResource } from './resourceTypes';
 
@@ -47,9 +48,11 @@ function inferCharacterCanvas(layers: readonly CharacterTextureLayer[]): Charact
   }
   const clampEdge = (val: number, fallback: number) =>
     val > 0 ? Math.min(MAX_CHARACTER_CANVAS_EDGE, Math.max(1, Math.ceil(val))) : fallback;
+  const stageWidth = WebGAL.gameplay.pixiStage?.stageWidth ?? SCREEN_CONSTANTS.width;
+  const stageHeight = WebGAL.gameplay.pixiStage?.stageHeight ?? SCREEN_CONSTANTS.height;
   return {
-    width: clampEdge(maxRight, SCREEN_CONSTANTS.width),
-    height: clampEdge(maxBottom, SCREEN_CONSTANTS.height),
+    width: clampEdge(maxRight, stageWidth),
+    height: clampEdge(maxBottom, stageHeight),
   };
 }
 

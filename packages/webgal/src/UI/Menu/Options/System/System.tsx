@@ -2,12 +2,11 @@ import styles from '@/UI/Menu/Options/options.module.scss';
 import { NormalOption } from '@/UI/Menu/Options/NormalOption';
 import { NormalButton } from '@/UI/Menu/Options/NormalButton';
 import { resetAllData, resetOptionSet, setOptionData } from '@/store/userDataReducer';
-import { IUserData, playSpeed } from '@/store/userDataInterface';
-import { getStorage, setStorage, dumpToStorageFast } from '@/Core/controller/storage/storageController';
+import { playSpeed } from '@/store/userDataInterface';
+import { dumpToStorageFast, setStorage } from '@/Core/controller/storage/storageController';
 import { useDispatch, useSelector } from 'react-redux';
-import { RootState, webgalStore } from '@/store/store';
+import { RootState } from '@/store/store';
 import { showGlogalDialog } from '@/UI/GlobalDialog/GlobalDialog';
-import localforage from 'localforage';
 import { logger } from '@/Core/util/logger';
 import useTrans from '@/hooks/useTrans';
 import useLanguage from '@/hooks/useLanguage';
@@ -16,19 +15,16 @@ import { useState } from 'react';
 import About from '@/UI/Menu/Options/System/About';
 import { WebGAL } from '@/Core/WebGAL';
 import useSoundEffect from '@/hooks/useSoundEffect';
-import savesReducer, { ISavesData, saveActions } from '@/store/savesReducer';
+import { saveActions } from '@/store/savesReducer';
+import { dumpFastSaveToStorage, dumpSavesToStorage } from '@/Core/controller/storage/savesController';
 import {
-  dumpFastSaveToStorage,
-  dumpSavesToStorage,
-  getSavesFromStorage,
-} from '@/Core/controller/storage/savesController';
+  applyGameImportData,
+  collectGameExportData,
+  IExportGameData,
+} from '@/Core/controller/storage/exportImport';
+import { PluginSlot } from '@/Core/plugin/PluginSlot';
 import { OptionSlider } from '@/UI/Menu/Options/OptionSlider';
 import { Info } from '@icon-park/react';
-
-interface IExportGameData {
-  userData: IUserData;
-  saves: ISavesData;
-}
 
 export function System() {
   const userDataState = useSelector((state: RootState) => state.userData);
@@ -38,16 +34,14 @@ export function System() {
   const { playSeDialogOpen, playSeEnter, playSeSwitch } = useSoundEffect();
 
   async function exportSaves() {
-    // 存档按分页懒加载，store 中只有访问过的分页，导出前需先读取全部槽位
-    await getSavesFromStorage(0, 200);
-    const gameData: IExportGameData = {
-      userData: userDataState,
-      saves: webgalStore.getState().saveData,
-    };
-
+    const gameData: IExportGameData = await collectGameExportData();
     const saves = JSON.stringify(gameData);
     if (saves !== null) {
-      // @ts-ignore
+      const androidBridge = (window as any).AndroidBridge;
+      if (androidBridge && typeof androidBridge.exportFile === 'function') {
+        androidBridge.exportFile('saves.json', saves);
+        return;
+      }
       const blob = new Blob([saves], { type: 'application/json' });
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -55,13 +49,13 @@ export function System() {
       a.download = 'saves.json';
       a.click();
       a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     }
   }
 
   function importSavesEventHandler(ev: any) {
-    // const t = useTrans('menu.options.pages.system.options.');
-
     const file = ev.target.files[0];
+    if (!file) return;
     const reader = new FileReader();
     reader.onload = (evR) => {
       const saves = evR!.target!.result as string;
@@ -73,21 +67,14 @@ export function System() {
           leftText: t('$common.yes'),
           rightText: t('$common.no'),
           leftFunc: async () => {
-            await localforage.setItem(WebGAL.gameKey, saveAsObj.userData).then(() => {
-              logger.info(t('gameSave.dialogs.import.tip'));
-            });
-            getStorage();
-            webgalStore.dispatch(saveActions.replaceSaveGame(saveAsObj.saves.saveData));
-            webgalStore.dispatch(saveActions.setFastSave(saveAsObj.saves.quickSaveData));
-            dumpFastSaveToStorage();
-            dumpSavesToStorage(0, 200);
+            await applyGameImportData(saveAsObj);
+            logger.info(t('gameSave.dialogs.import.tip'));
           },
           rightFunc: () => {},
         });
       } catch (e) {
         logger.error(t('gameSave.dialogs.import.error'), e);
       }
-      // window.location.reload(); // dirty: 强制刷新 UI
     };
     reader.readAsText(file, 'UTF-8');
   }
@@ -250,6 +237,7 @@ export function System() {
               functionList={[exportSaves, importSaves]}
               currentChecked={2}
             />
+            <PluginSlot name="system-cloud-sync" />
           </NormalOption>
           <div className={styles.About_title_text} onClick={toggleAbout}>
             <Info theme="outline" size="32" fill="#227D515F" />

@@ -1,0 +1,14 @@
+@font-face {
+  font-family: '资源圆体';
+  src: url('./ResourceHanRoundedCN-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: '思源宋体';
+  src: url('./SourceHanSerifCN-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'WebgalUI';
+  src: url('./OPPOSans-R.ttf') format('truetype');
+}

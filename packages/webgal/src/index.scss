@@ -2,21 +2,6 @@
 
 @import 'Core/util/constants';
 
-@font-face {
-  font-family: '资源圆体';
-  src: url('assets/fonts/ResourceHanRoundedCN-Regular.ttf') format('truetype');
-}
-
-@font-face {
-  font-family: '思源宋体';
-  src: url('assets/fonts/SourceHanSerifCN-Regular.ttf') format('truetype');
-}
-
-@font-face {
-  font-family: 'WebgalUI';
-  src: url('assets/fonts/OPPOSans-R.ttf') format('truetype');
-}
-
 a {
   transition: color 1s;
 }
@@ -35,6 +20,11 @@ a:hover {
 
 a:active {
   color: #434343;
+}
+
+html,
+body {
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -92,4 +82,6 @@ code {
 
 #pixiCanvas {
   z-index: 5;
+  width: 100%;
+  height: 100%;
 }

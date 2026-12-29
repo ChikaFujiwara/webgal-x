@@ -6,6 +6,7 @@ import { useValue } from '@/hooks/useValue';
 import { GoEnd, GoStart, MusicList, PlayOne, SquareSmall } from '@icon-park/react';
 import useSoundEffect from '@/hooks/useSoundEffect';
 import { setGuiAsset } from '@/store/GUIReducer';
+import { bgmController } from '@/Core/controller/stage/bgmController';
 
 export function ExtraBgm() {
   const { playSeClick, playSeEnter } = useSoundEffect();
@@ -87,8 +88,8 @@ export function ExtraBgm() {
         <div
           onClick={() => {
             playSeClick();
-            const bgmControl: HTMLAudioElement = document.getElementById('currentBgm') as HTMLAudioElement;
-            bgmControl?.play().then();
+            bgmController.resumeFromExternal('extra-bgm');
+            bgmController.retryPendingPlayback();
           }}
           onMouseEnter={playSeEnter}
           className={styles.bgmControlButton}
@@ -112,8 +113,7 @@ export function ExtraBgm() {
         <div
           onClick={() => {
             playSeClick();
-            const bgmControl: HTMLAudioElement = document.getElementById('currentBgm') as HTMLAudioElement;
-            bgmControl.pause();
+            bgmController.pauseForExternal('extra-bgm');
           }}
           onMouseEnter={playSeEnter}
           className={styles.bgmControlButton}

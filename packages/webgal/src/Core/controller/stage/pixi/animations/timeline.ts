@@ -114,7 +114,7 @@ export function readContainerTransform(container: WebGALPixiContainer): ITransfo
   return transform;
 }
 
-const stringToEasing = (ease: string): popmotion.Easing => {
+export const stringToEasing = (ease: string): popmotion.Easing => {
   let easeType = popmotion.easeInOut;
   switch (ease) {
     case 'easeInOut': {

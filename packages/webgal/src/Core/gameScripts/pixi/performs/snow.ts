@@ -27,8 +27,11 @@ const pixiSnow = (
   const effectsContainer =
     containerType === 'foreground' ? pixiStage.foregroundEffectsContainer : pixiStage.backgroundEffectsContainer;
 
-  const screenWidth = SCREEN_CONSTANTS.width;
-  const screenHeight = SCREEN_CONSTANTS.height;
+  const screenWidth = pixiStage.stageWidth;
+  const screenHeight = pixiStage.stageHeight;
+  const resRatio = screenHeight / SCREEN_CONSTANTS.height;
+  const scaledSize = scale * resRatio;
+  const scaledSpeed = speed * resRatio;
 
   const container = new PIXI.Container();
 
@@ -87,7 +90,7 @@ const pixiSnow = (
 
   const resetSnowflake = (snowflake: SnowflakeSprite, isInitialSpawn = false) => {
     const randomScaleFactor = Math.random() * 0.5 + 0.5; // 随机缩放因子
-    snowflake.scale.set(scale * randomScaleFactor);
+    snowflake.scale.set(scaledSize * randomScaleFactor);
     snowflake.anchor.set(0.5);
 
     if (isInitialSpawn) {
@@ -95,12 +98,12 @@ const pixiSnow = (
       snowflake.y = Math.random() * stageHeight;
     } else {
       snowflake.x = Math.random() * stageWidth;
-      snowflake.y = -Math.random() * 50 - snowflake.height;
+      snowflake.y = -Math.random() * 50 * resRatio - snowflake.height;
     }
 
     snowflake.alpha = Math.random() * 0.2 + 0.8; // 随机透明度
-    snowflake.vy = (Math.random() * 0.4 + 0.8) * speed; // 随机垂直速度
-    snowflake.vx = (Math.random() - 0.5) * 0.25 * speed; // 随机水平速度
+    snowflake.vy = (Math.random() * 0.4 + 0.8) * scaledSpeed; // 随机垂直速度
+    snowflake.vx = (Math.random() - 0.5) * 0.25 * scaledSpeed; // 随机水平速度
     snowflake.rotationSpeed = (Math.random() - 0.5) * 0.005; // 随机旋转速度
   };
 

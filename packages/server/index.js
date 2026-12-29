@@ -67,8 +67,20 @@ if (webgalWd === '') {
 }
 
 if (webgalWd) {
-    // 监听端口
-    server.use(express.static(webgalWd))//allow browser access resources
+    // 监听端口，显式开启 HTTP Range 支持以兼容视频流式拖拽与音频定位
+    server.use(express.static(webgalWd, {
+        acceptRanges: true,
+        setHeaders: (res, filePath) => {
+            const lower = filePath.toLowerCase();
+            if (lower.endsWith('.webp')) {
+                res.setHeader('Content-Type', 'image/webp');
+            } else if (lower.endsWith('.ogg')) {
+                res.setHeader('Content-Type', 'audio/ogg');
+            } else if (lower.endsWith('.mp4')) {
+                res.setHeader('Content-Type', 'video/mp4');
+            }
+        }
+    }));
     server.listen(Port, () => {
         logger.info(`启动 WebGAL 服务器，运行于 http://localhost:${Port} .`)
     })

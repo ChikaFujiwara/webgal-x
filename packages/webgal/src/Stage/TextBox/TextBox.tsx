@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { HTMLAttributes, ReactNode, useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '@/store/store';
 import { useFontFamily } from '@/hooks/useFontFamily';
@@ -22,7 +22,7 @@ export interface EnhancedNode {
   enhancedValue?: { key: string; value: string }[];
 }
 
-export const TextBox = () => {
+export const TextBox = (props: { surfaceHandlers?: HTMLAttributes<HTMLDivElement> } = {}) => {
   const stageState = useStageState();
   const guiState = useSelector((state: RootState) => state.GUI);
   const userDataState = useSelector((state: RootState) => state.userData);
@@ -37,7 +37,9 @@ export const TextBox = () => {
     size = getTextSize(stageState.showTextSize) + '%';
     textSizeState = stageState.showTextSize;
   }
-  const lineLimit = getTextLineLimit(textSizeState, userDataState.globalGameVar.Max_line);
+  const textboxMode = String(stageState.GameVar?._wg_textbox_mode ?? 'normal');
+  const baseLineLimit = getTextLineLimit(textSizeState, userDataState.globalGameVar.Max_line);
+  const lineLimit = textboxMode !== 'normal' ? 99 : baseLineLimit;
   // 按原始语句分别解析，连续 concat 也不重新合并前面已经显示的节点。
   const { textArray, concatPrefixNodeCount } = concatTextLines(
     getDialogSegments(stageState).map((text) => compileSentence(text, lineLimit, true)),
@@ -107,6 +109,8 @@ export const TextBox = () => {
       lineLimit={lineLimit}
       isUseStroke={isShowStroke}
       textboxOpacity={textboxOpacity}
+      textboxMode={textboxMode}
+      surfaceHandlers={props.surfaceHandlers}
     />
   );
 };
@@ -279,7 +283,7 @@ function parseString(input: string): Segment[] {
       const enhance = match[3];
       let parsedEnhanced: KeyValuePair[] = [];
       let ruby = '';
-      if (enhance.match(/style=|tips=|ruby=|style-alltext=/)) {
+      if (enhance.match(/style=|tips=|ruby=|style-alltext=|link=/)) {
         parsedEnhanced = parseEnhancedString(enhance);
         const rubyKvPair = parsedEnhanced.find((e) => e.key === 'ruby');
         if (rubyKvPair) {

@@ -1,9 +1,8 @@
-import { compile } from 'angular-expressions';
+import { evaluateExpression } from '@/Core/util/expressionEvaluator';
 
 export function strIf(s: string) {
   try {
-    const res = compile(s);
-    return res();
+    return evaluateExpression(s, () => undefined);
   } catch {
     return false;
   }
