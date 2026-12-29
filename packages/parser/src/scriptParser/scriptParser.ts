@@ -59,6 +59,51 @@ export const scriptParser = (
       isLineBreakHolder: false,
     };
   }
+  // @macroName shorthand
+  const trimmedLeading = newSentenceRaw.trimStart();
+  if (trimmedLeading.startsWith('@')) {
+    const body = trimmedLeading.slice(1);
+    const colonIdx = body.indexOf(':');
+    const argMatch = / -/.exec(body);
+    const argIdx = argMatch ? argMatch.index : -1;
+    let macroName = '';
+    let macroArgs: Array<arg> = [];
+    if (colonIdx >= 0 && (argIdx < 0 || colonIdx < argIdx)) {
+      macroName = body.slice(0, colonIdx).trim();
+      const rest = body.slice(colonIdx + 1);
+      const restArgMatch = / -/.exec(rest);
+      const mainContent = restArgMatch ? rest.slice(0, restArgMatch.index).trim() : rest.trim();
+      const argsRaw = restArgMatch ? rest.slice(restArgMatch.index) : '';
+      if (argsRaw) {
+        for (const e of argsParser(argsRaw, assetSetter)) {
+          macroArgs.push(e);
+        }
+      }
+      if (mainContent !== '' && !macroArgs.some((a) => a.key === 'content')) {
+        macroArgs.unshift({ key: 'content', value: mainContent });
+      }
+    } else {
+      macroName = argIdx >= 0 ? body.slice(0, argIdx).trim() : body.trim();
+      const argsRaw = argIdx >= 0 ? body.slice(argIdx) : '';
+      if (argsRaw) {
+        for (const e of argsParser(argsRaw, assetSetter)) {
+          macroArgs.push(e);
+        }
+      }
+    }
+    return {
+      command: commandType.callMacro,
+      commandRaw: `@${macroName}`,
+      content: macroName,
+      args: macroArgs,
+      sentenceAssets: [],
+      subScene: [],
+      inlineComment: sentenceComment.trim(),
+      startLine: lineNumber,
+      endLine: lineNumber,
+      isLineBreakHolder: false,
+    };
+  }
   // 截取命令
   const getCommandResult = /:/.exec(newSentenceRaw);
   /**
@@ -66,19 +111,37 @@ export const scriptParser = (
    */
   // 没有command，说明这是一条连续对话或单条语句
   if (getCommandResult === null) {
-    commandRaw = newSentenceRaw;
-    parsedCommand = commandParser(
-      commandRaw,
-      ADD_NEXT_ARG_LIST,
-      SCRIPT_CONFIG_MAP,
-    );
-    command = parsedCommand.type;
-    for (const e of parsedCommand.additionalArgs) {
-      // 由于是连续对话，所以我们去除 speaker 参数。
-      if (command === commandType.say && e.key === 'speaker') {
-        continue;
+    const noColonArgMatch = / -/.exec(newSentenceRaw);
+    const leadingToken = noColonArgMatch
+      ? newSentenceRaw.slice(0, noColonArgMatch.index).trim()
+      : newSentenceRaw.trim();
+    if (noColonArgMatch && SCRIPT_CONFIG_MAP.has(leadingToken)) {
+      commandRaw = leadingToken;
+      newSentenceRaw = newSentenceRaw.slice(noColonArgMatch.index);
+      parsedCommand = commandParser(
+        commandRaw,
+        ADD_NEXT_ARG_LIST,
+        SCRIPT_CONFIG_MAP,
+      );
+      command = parsedCommand.type;
+      for (const e of parsedCommand.additionalArgs) {
+        args.push(e);
       }
-      args.push(e);
+    } else {
+      commandRaw = newSentenceRaw;
+      parsedCommand = commandParser(
+        commandRaw,
+        ADD_NEXT_ARG_LIST,
+        SCRIPT_CONFIG_MAP,
+      );
+      command = parsedCommand.type;
+      for (const e of parsedCommand.additionalArgs) {
+        // 由于是连续对话，所以我们去除 speaker 参数。
+        if (command === commandType.say && e.key === 'speaker') {
+          continue;
+        }
+        args.push(e);
+      }
     }
   } else {
     commandRaw = newSentenceRaw.substring(0, getCommandResult.index);

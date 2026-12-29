@@ -1,0 +1,33 @@
+{
+  "name": "@webgal/plugin-runtime-parser",
+  "version": "0.1.0",
+  "description": "Optional runtime script parser plugin for WebGAL (for editor live preview or external scripts)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./manifest": {
+      "types": "./dist/manifest.d.ts",
+      "import": "./dist/manifest.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "manifest": ["./dist/manifest.d.ts"]
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@webgal/compiler": "*",
+    "webgal-parser": "*"
+  },
+  "devDependencies": {
+    "typescript": "^4.9.5"
+  }
+}

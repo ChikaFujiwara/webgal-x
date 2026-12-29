@@ -73,6 +73,7 @@ export const sceneParser = (
   );
 
   markMultilineRanges(sentenceList, rawSentenceList);
+  linkControlFlowBlocks(sentenceList);
 
   if (collectAssets) {
     // 开始资源的预加载
@@ -112,6 +113,50 @@ const markMultilineRanges = (
     sentenceList[index].isLineBreakHolder = true;
     if (headIndex >= 0) {
       sentenceList[headIndex].endLine = index;
+    }
+  }
+};
+
+const linkControlFlowBlocks = (sentenceList: ISentence[]) => {
+  const ifStack: Array<{ start: number; chain: number[] }> = [];
+  const whileStack: number[] = [];
+  const macroStack: number[] = [];
+
+  for (let i = 0; i < sentenceList.length; i++) {
+    const cmd = sentenceList[i].command;
+    if (cmd === commandType.if) {
+      ifStack.push({ start: i, chain: [i] });
+    } else if (cmd === commandType.elseif || cmd === commandType.else) {
+      const top = ifStack[ifStack.length - 1];
+      if (top) {
+        const prev = top.chain[top.chain.length - 1];
+        sentenceList[prev].branchNext = i;
+        top.chain.push(i);
+      }
+    } else if (cmd === commandType.endif) {
+      const top = ifStack.pop();
+      if (top) {
+        const last = top.chain[top.chain.length - 1];
+        sentenceList[last].branchNext = i;
+        for (const idx of top.chain) {
+          sentenceList[idx].blockEnd = i;
+        }
+      }
+    } else if (cmd === commandType.while) {
+      whileStack.push(i);
+    } else if (cmd === commandType.endWhile) {
+      const startIdx = whileStack.pop();
+      if (startIdx !== undefined) {
+        sentenceList[startIdx].blockEnd = i;
+        sentenceList[i].jumpTarget = startIdx;
+      }
+    } else if (cmd === commandType.macro) {
+      macroStack.push(i);
+    } else if (cmd === commandType.endMacro) {
+      const startIdx = macroStack.pop();
+      if (startIdx !== undefined) {
+        sentenceList[startIdx].blockEnd = i;
+      }
     }
   }
 };

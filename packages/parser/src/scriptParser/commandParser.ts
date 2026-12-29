@@ -47,7 +47,7 @@ function getCommandType(
   ADD_NEXT_ARG_LIST: commandType[],
   SCRIPT_CONFIG_MAP: ConfigMap,
 ): commandType {
-  return SCRIPT_CONFIG_MAP.get(command)?.scriptType ?? commandType.say;
+  return SCRIPT_CONFIG_MAP.get(command.trim())?.scriptType ?? commandType.say;
 }
 
 function addNextArg(

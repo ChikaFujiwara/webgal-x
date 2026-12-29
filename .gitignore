@@ -27,3 +27,6 @@ stats.html
 packages/webgal/public/game.old
 packages/parser/build
 packages/webgal/src/Core/util/pixiPerformManager/initRegister.ts
+
+# 本地库构建与游戏构建输出目录（如 packages/webgal/dist-lib）
+dist-*/

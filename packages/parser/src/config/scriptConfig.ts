@@ -42,6 +42,17 @@ export const SCRIPT_CONFIG = [
   { scriptString: 'callSteam', scriptType: commandType.callSteam },
   { scriptString: 'return', scriptType: commandType.return },
   { scriptString: 'character', scriptType: commandType.character },
+  { scriptString: 'elseif', scriptType: commandType.elseif },
+  { scriptString: 'else', scriptType: commandType.else },
+  { scriptString: 'endif', scriptType: commandType.endif },
+  { scriptString: 'while', scriptType: commandType.while },
+  { scriptString: 'endWhile', scriptType: commandType.endWhile },
+  { scriptString: 'macro', scriptType: commandType.macro },
+  { scriptString: 'endMacro', scriptType: commandType.endMacro },
+  { scriptString: 'callMacro', scriptType: commandType.callMacro },
+  { scriptString: 'moveFigure', scriptType: commandType.moveFigure },
+  { scriptString: 'beginTrans', scriptType: commandType.beginTrans },
+  { scriptString: 'trans', scriptType: commandType.trans },
 ];
 export const ADD_NEXT_ARG_LIST = [
   commandType.bgm,
@@ -58,6 +69,14 @@ export const ADD_NEXT_ARG_LIST = [
   commandType.setTransition,
   commandType.applyStyle,
   commandType.callSteam,
+  commandType.elseif,
+  commandType.else,
+  commandType.endif,
+  commandType.while,
+  commandType.endWhile,
+  commandType.macro,
+  commandType.endMacro,
+  commandType.beginTrans,
 ];
 
 export type ConfigMap = Map<string, ConfigItem>;

@@ -18,6 +18,9 @@ export const contentParser = (
   }
   switch (type) {
     case commandType.playEffect:
+      if (contentRaw.startsWith('se/')) {
+        return `./game/${contentRaw}`;
+      }
       return assetSetter(contentRaw, fileType.vocal);
     case commandType.changeBg:
       return assetSetter(contentRaw, fileType.background);
