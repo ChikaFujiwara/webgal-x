@@ -1,0 +1,85 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+def stagingConfigFile = file('../.staging/build-config.json')
+def cfg = [
+        applicationId: 'com.webgal.android.shell',
+        versionCode  : 1,
+        versionName  : '1.0.0',
+        assetsDir    : null,
+        syncMode     : false,
+        syncUrl      : '',
+        appName      : 'WebGAL'
+]
+if (stagingConfigFile.exists()) {
+    def parsed = new JsonSlurper().parseText(stagingConfigFile.getText('UTF-8'))
+    if (parsed instanceof Map) {
+        if (parsed.applicationId) cfg.applicationId = parsed.applicationId.toString()
+        if (parsed.versionCode != null) cfg.versionCode = parsed.versionCode as int
+        if (parsed.versionName) cfg.versionName = parsed.versionName.toString()
+        if (parsed.assetsDir) cfg.assetsDir = parsed.assetsDir.toString()
+        if (parsed.syncMode != null) cfg.syncMode = parsed.syncMode as boolean
+        if (parsed.syncUrl) cfg.syncUrl = parsed.syncUrl.toString()
+        if (parsed.appName) cfg.appName = parsed.appName.toString()
+    }
+}
+
+def escapeJavaString = { String s ->
+    if (s == null) return ''
+    return s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n').replace('\r', '')
+}
+
+android {
+    namespace 'com.webgal.android.shell'
+    compileSdk 34
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    defaultConfig {
+        applicationId cfg.applicationId
+        minSdk 24
+        targetSdk 34
+        versionCode cfg.versionCode
+        versionName cfg.versionName
+        buildConfigField "boolean", "SYNC_MODE", "${cfg.syncMode}"
+        buildConfigField "String", "DEFAULT_SYNC_URL", "\"${escapeJavaString(cfg.syncUrl)}\""
+        buildConfigField "String", "GAME_DISPLAY_NAME", "\"${escapeJavaString(cfg.appName)}\""
+    }
+
+    sourceSets {
+        main {
+            if (!cfg.syncMode && cfg.assetsDir) {
+                assets.srcDirs = [cfg.assetsDir]
+            }
+            res.srcDirs += ['../.staging/res']
+        }
+    }
+
+    androidResources {
+        noCompress += ['ogg', 'webp', 'png', 'jpg', 'jpeg', 'mp3', 'mp4', 'woff2', 'ttf', 'otf']
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:*.bat:*.py:说明.txt'
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            debuggable false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.webkit:webkit:1.11.0'
+}
